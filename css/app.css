@@ -446,3 +446,9 @@ tr.clicavel td:first-child { font-weight: 600; }
 .adm-ficha > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; } .adm-ficha b { font-weight: 600; overflow-wrap: anywhere; }
 .adm-ficha .mudo { font-size: 12.5px; } .adm-nums { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); margin-bottom: 0; }
 @media (max-width: 620px) { .adm-ficha { grid-template-columns: 1fr; } .adm-email { display: none; } .adm .topo .empresa { display: none; } }
+
+/* ---------- promoção ---------- */
+s.de { color: var(--mudo); font-weight: 400; text-decoration-thickness: 1px; }
+i.off { font-style: normal; font-size: 11.5px; font-weight: 700; padding: 2px 7px; border-radius: 99px; background: var(--ok-f); color: var(--ok); white-space: nowrap; }
+.promo { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; padding: 12px 16px; margin: 0 0 14px; border-radius: 16px; background: color-mix(in srgb, var(--tema) 10%, var(--cartao)); border: 1px dashed color-mix(in srgb, var(--tema) 45%, transparent); }
+.promo b { font-family: var(--titulo); color: var(--tema); } .promo span { color: var(--mudo); font-size: 13.5px; }
