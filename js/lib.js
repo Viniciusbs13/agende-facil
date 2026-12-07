@@ -39,6 +39,27 @@ export const fone = s => {
 };
 export const duracaoTxt = m => (m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ' ' + (m % 60) + 'min' : ''}` : `${m} min`);
 
+/* ---------- promoção por porcentagem (config.promocao da empresa) ---------- */
+// Vale pela data do atendimento. Sem data, responde se a promoção está valendo ou ainda vai valer.
+export function promoPct(config, servicoId, data) {
+  const p = config && config.promocao;
+  if (!p || !p.ativa) return 0;
+  const pct = Number(p.percentual) || 0;
+  if (pct <= 0 || pct >= 100) return 0;
+  if (data) { if (p.inicio && data < p.inicio) return 0; if (p.fim && data > p.fim) return 0; }
+  else if (p.fim && hoje() > p.fim) return 0;
+  if (p.todos === false && !(p.servicos || []).includes(servicoId)) return 0;
+  return pct;
+}
+export const comDesconto = (preco, pct) => (pct > 0 ? Math.round(Number(preco || 0) * (100 - pct)) / 100 : Number(preco || 0));
+export function promoPeriodo(p) {
+  if (!p) return '';
+  if (p.inicio && p.fim) return `para atendimentos de ${fData(p.inicio)} a ${fData(p.fim)}`;
+  if (p.fim) return `para atendimentos até ${fData(p.fim)}`;
+  if (p.inicio) return `para atendimentos a partir de ${fData(p.inicio)}`;
+  return '';
+}
+
 export const STATUS = { agendado: 'Agendado', concluido: 'Concluído', ausente: 'Ausente', cancelado: 'Cancelado' };
 export const FORMAS = ['Pix', 'Dinheiro', 'Cartão de Crédito', 'Cartão de Débito', 'Transferência', 'Outro'];
 export const NIVEIS = {

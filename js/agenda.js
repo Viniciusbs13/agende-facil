@@ -1,7 +1,7 @@
 // Agenda (dia/semana/mês), criação e edição de agendamentos, bloqueios e lista de agendamentos.
 import { html, useState, useEffect, useMemo, useRef, db, q, tentar, toast, useForm, Campo, Chk, Modal, Lista, Selo, seloStatus, statusPagamento,
   brl, fone, digitos, fData, hoje, iso, dt, addDias, addMeses, min, hm, h5, agoraHM, duracaoTxt, DIAS, DIAS_C, MESES, STATUS, FORMAS,
-  CamposExtras, camposFaltando, MSG_TIPOS, modeloMsg, montarMensagem, abrirZap } from './lib.js';
+  CamposExtras, camposFaltando, MSG_TIPOS, modeloMsg, montarMensagem, abrirZap, promoPct, comDesconto } from './lib.js';
 
 const PERIODOS = { semanas: 'Semanas', quinzenas: 'Quinzenas', d21: 'A cada 21 dias', meses: 'Meses', semestres: 'Semestres' };
 const proximaData = (base, periodo, n) => ({
@@ -47,15 +47,17 @@ export function AgModal({ ctx, pref, onClose, onSalvo }) {
     setCat({ servicos, adicionais, profissionais, campos });
   }); }, []);
 
+  const pctDe = id => promoPct(ctx.empresa.config, id, v.data || hoje());
   // duração e valor acompanham os serviços escolhidos
   const totais = useMemo(() => {
     if (!cat) return { dur: 0, valor: 0 };
     const item = (lista, antigos, id) => lista.find(x => x.id === id) || antigos.find(x => x.id === id) || { preco: 0, duracao: 0 };
-    const ss = v.servs.map(id => item(cat.servicos, v.antigos.servicos, id));
+    // serviço do cadastro entra com a promoção do dia; item que já saiu do cadastro mantém o preço gravado
+    const ss = v.servs.map(id => { const c = cat.servicos.find(x => x.id === id); return c ? { ...c, preco: comDesconto(c.preco, pctDe(id)) } : item([], v.antigos.servicos, id); });
     const aa = v.adics.map(id => item(cat.adicionais, v.antigos.adicionais, id));
     return { dur: [...ss, ...aa].reduce((t, x) => t + Number(x.duracao || 0), 0),
       valor: [...ss.filter(s => !s.sob_consulta), ...aa].reduce((t, x) => t + Number(x.preco || 0), 0) };
-  }, [cat, v.servs, v.adics]);
+  }, [cat, v.servs, v.adics, v.data]);
   useEffect(() => {
     if (!cat) return;
     f.setV(o => ({ ...o,
@@ -90,9 +92,14 @@ export function AgModal({ ctx, pref, onClose, onSalvo }) {
   const recebido = [...v.pagamentos, ...v.novosPag].reduce((t, p) => t + Number(p.valor || 0), 0);
   const [spTipo, spTxt] = statusPagamento(v.valor_total, recebido);
 
-  const snapshot = (ids, lista, antigos) => ids.map(id => {
-    const x = lista.find(i => i.id === id) || antigos.find(i => i.id === id);
-    return { id, nome: x?.nome || 'Item removido', preco: Number(x?.preco || 0), duracao: Number(x?.duracao || 0) };
+  const snapshot = (ids, lista, antigos, comPromo) => ids.map(id => {
+    const antigo = antigos.find(i => i.id === id);
+    if (comPromo && antigo) return antigo; // serviço que já estava no agendamento mantém o preço combinado
+    const c = lista.find(i => i.id === id);
+    const x = c || antigo;
+    const pct = comPromo && c && !c.sob_consulta ? pctDe(id) : 0;
+    const base = { id, nome: x?.nome || 'Item removido', preco: comDesconto(x?.preco, pct), duracao: Number(x?.duracao || 0) };
+    return pct ? { ...base, preco_cheio: Number(c.preco || 0), desconto: pct } : !c && x?.desconto ? { ...base, preco_cheio: x.preco_cheio, desconto: x.desconto } : base;
   });
 
   const salvar = async () => {
@@ -113,7 +120,7 @@ export function AgModal({ ctx, pref, onClose, onSalvo }) {
           nascimento: v.novoCli.nascimento || null }).select('id').single())).id;
       }
       const base = { cliente_id: clienteId, profissional_id: v.profissional_id, tipo: v.tipo, status: v.status, data: v.data,
-        hora_inicio: v.hora_inicio, hora_fim: v.hora_fim, servicos: snapshot(v.servs, cat.servicos, v.antigos.servicos),
+        hora_inicio: v.hora_inicio, hora_fim: v.hora_fim, servicos: snapshot(v.servs, cat.servicos, v.antigos.servicos, true),
         adicionais: snapshot(v.adics, cat.adicionais, v.antigos.adicionais), valor_total: Number(v.valor_total) || 0,
         observacoes: v.observacoes.trim() || null, campos: v.campos || {} };
       let id = v.id;
@@ -162,7 +169,7 @@ export function AgModal({ ctx, pref, onClose, onSalvo }) {
   };
 
   const enviarMsg = () => abrirZap(v.cliente.telefone, montarMensagem(modeloMsg(ctx.empresa, v.msgTipo).texto, {
-    ag: { ...v, servicos: snapshot(v.servs, cat.servicos, v.antigos.servicos), adicionais: snapshot(v.adics, cat.adicionais, v.antigos.adicionais) },
+    ag: { ...v, servicos: snapshot(v.servs, cat.servicos, v.antigos.servicos, true), adicionais: snapshot(v.adics, cat.adicionais, v.antigos.adicionais) },
     cliente: v.cliente, prof: cat.profissionais.find(p => p.id === v.profissional_id), empresa: ctx.empresa }));
 
   if (!cat) return html`<${Modal} titulo="Agendamento" onClose=${onClose}><p class="mudo">Carregando…</p><//>`;
@@ -187,7 +194,7 @@ export function AgModal({ ctx, pref, onClose, onSalvo }) {
         <div class="grade-chk caixa">
           ${servAtivos.length === 0 ? html`<span class="mudo">Cadastre um serviço primeiro, em Serviços.</span>` : ''}
           ${servAtivos.map(s => html`<${Chk} checked=${v.servs.includes(s.id)} onChange=${() => alternar('servs', s.id)}
-            label=${html`${s.nome} <small class="lado">${duracaoTxt(s.duracao)} · ${s.sob_consulta ? 'sob consulta' : brl(s.preco)}</small>`} />`)}
+            label=${html`${s.nome} <small class="lado">${duracaoTxt(s.duracao)} · ${s.sob_consulta ? 'sob consulta' : pctDe(s.id) ? html`<s class="de">${brl(s.preco)}</s> ${brl(comDesconto(s.preco, pctDe(s.id)))} (-${pctDe(s.id)}%)` : brl(s.preco)}</small>`} />`)}
         </div>
       <//>
       ${adicsPossiveis.length ? html`

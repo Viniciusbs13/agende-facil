@@ -1,6 +1,6 @@
 // Cadastros: clientes, serviços, categorias, adicionais e profissionais.
 import { html, useState, useEffect, db, q, tentar, toast, useForm, Campo, Chk, Modal, Imagem, Horarios, horariosValidos, Lista, Selo,
-  brl, fone, fData, hoje, duracaoTxt, DIAS_C, NIVEIS, CamposExtras, Midias } from './lib.js';
+  brl, fone, fData, hoje, duracaoTxt, DIAS_C, NIVEIS, CamposExtras, Midias, promoPct, comDesconto, promoPeriodo } from './lib.js';
 
 /* ---------- estrutura genérica de cadastro ---------- */
 function Crud(p) {
@@ -21,11 +21,11 @@ function Crud(p) {
     <div class="pagina">
       <div class="titulo">
         <h1>${p.titulo}</h1>
-        ${pode && p.extraBtn && linhas ? html`<${p.extraBtn} linhas=${linhas} carregar=${carregar} />` : ''}
+        ${pode && p.extraBtn && linhas ? html`<${p.extraBtn} linhas=${linhas} carregar=${carregar} ctx=${p.ctx} />` : ''}
         ${pode ? html`<button class="btn" onClick=${() => setEd(p.novo(extra))}>${p.btnNovo}</button>` : ''}
       </div>
-      ${p.topo ? p.topo(linhas || []) : ''}
-      <${Lista} colunas=${p.colunas(extra)} linhas=${linhas} nomeArquivo=${p.tabela}
+      ${p.topo ? p.topo(linhas || [], p.ctx) : ''}
+      <${Lista} colunas=${p.colunas(extra, p.ctx)} linhas=${linhas} nomeArquivo=${p.tabela}
         onLinha=${pode ? l => setEd(p.abrir ? p.abrir(l) : l) : null} />
       ${ed ? html`<${Editor} p=${p} extra=${extra} inicial=${ed} onClose=${() => setEd(null)}
         onSalvo=${() => { setEd(null); carregar(); }} />` : ''}
@@ -180,8 +180,57 @@ function Ordenar({ linhas, carregar }) {
       <//>` : ''}`;
 }
 
+/* Promoção: uma porcentagem de desconto que já entra sozinha nos preços e nos totais. */
+const PROMO_VAZIA = { ativa: true, nome: '', percentual: 10, inicio: '', fim: '', todos: true, servicos: [] };
+function Promocao({ linhas, ctx }) {
+  const [p, setP] = useState(null);
+  const atual = ctx.empresa.config.promocao;
+  const set = (k, x) => setP(o => ({ ...o, [k]: x }));
+  const cobraveis = linhas.filter(s => !s.sob_consulta);
+  const gravar = async promocao => {
+    const ok = await tentar(() => q(db.from('empresas').update({ config: { ...ctx.empresa.config, promocao } }).eq('id', ctx.empresa.id)),
+      promocao.ativa ? 'Promoção salva. Os preços já estão com desconto.' : 'Promoção desligada. Os preços voltaram ao normal.');
+    if (ok) { setP(null); ctx.recarregar(); }
+  };
+  const salvar = () => {
+    const pct = Number(p.percentual);
+    if (!(pct > 0 && pct < 100)) return toast('Informe uma porcentagem entre 1 e 99.', 'erro');
+    if (p.inicio && p.fim && p.fim < p.inicio) return toast('A data final deve ser depois da data inicial.', 'erro');
+    if (!p.todos && !p.servicos.length) return toast('Marque ao menos um serviço ou escolha "todos os serviços".', 'erro');
+    gravar({ ativa: true, nome: p.nome.trim(), percentual: pct, inicio: p.inicio || null, fim: p.fim || null, todos: !!p.todos, servicos: p.todos ? [] : p.servicos });
+  };
+  const exemplo = p && cobraveis.find(s => p.todos || p.servicos.includes(s.id));
+  const pctEx = p ? Number(p.percentual) || 0 : 0;
+  return html`
+    <button class="btn sec" onClick=${() => setP({ ...PROMO_VAZIA, ...(atual || {}), ativa: true, nome: atual?.nome || '', inicio: atual?.inicio || '', fim: atual?.fim || '', servicos: atual?.servicos || [] })}>
+      ${atual?.ativa ? `Promoção: ${Number(atual.percentual)}%` : 'Promoção'}</button>
+    ${p ? html`
+      <${Modal} titulo="Promoção nos serviços" onClose=${() => setP(null)} largura=${560}
+        rodape=${html`${atual?.ativa ? html`<button class="btn perigo-link" onClick=${() => gravar({ ...atual, ativa: false })}>Desligar promoção</button>` : ''}
+          <span class="espaco"></span><button class="btn sec" onClick=${() => setP(null)}>Cancelar</button><button class="btn" onClick=${salvar}>Salvar promoção</button>`}>
+        <p class="mudo peq">O desconto entra sozinho no preço mostrado ao cliente e no valor total de cada agendamento novo. Agendamentos que já existem não mudam. Adicionais não entram no desconto.</p>
+        <div class="grade2">
+          <${Campo} label="Desconto (%)" req><input type="number" min="1" max="99" step="1" value=${p.percentual} onInput=${e => set('percentual', e.target.value)} /><//>
+          <${Campo} label="Nome da promoção" dica="Opcional. Aparece para o cliente."><input value=${p.nome} maxlength="40" placeholder="Ex.: Semana do cliente" onInput=${e => set('nome', e.target.value)} /><//>
+          <${Campo} label="Vale a partir de" dica="Opcional."><input type="date" value=${p.inicio} onInput=${e => set('inicio', e.target.value)} /><//>
+          <${Campo} label="Vale até" dica="Opcional. Sem data, vale até você desligar."><input type="date" value=${p.fim} onInput=${e => set('fim', e.target.value)} /><//>
+        </div>
+        <p class="mudo peq">As datas são do dia do atendimento: o cliente só ganha o desconto se marcar para um dia dentro do período.</p>
+        <${Campo} label="Onde aplicar">
+          <select value=${p.todos ? '1' : '0'} onChange=${e => set('todos', e.target.value === '1')}>
+            <option value="1">Em todos os serviços</option><option value="0">Só nos serviços que eu marcar</option>
+          </select>
+        <//>
+        ${!p.todos ? html`<${Marcar} itens=${cobraveis} valor=${p.servicos} onChange=${x => set('servicos', x)} todos="Selecionar todos os serviços" />` : ''}
+        ${exemplo && pctEx > 0 && pctEx < 100 ? html`<p class="aviso">Exemplo: ${exemplo.nome} passa de <s>${brl(exemplo.preco)}</s> para <b>${brl(comDesconto(exemplo.preco, pctEx))}</b>.</p>` : ''}
+      <//>` : ''}`;
+}
+const BotoesServicos = p => html`<${Promocao} ...${p} /><${Ordenar} ...${p} />`;
+
 export const Servicos = ({ ctx }) => html`<${Crud} ctx=${ctx} titulo="Serviços" singular="serviço" btnNovo="Adicionar serviço"
-  tabela="servicos" ordem="ordem" largura=${720} extraBtn=${Ordenar}
+  tabela="servicos" ordem="ordem" largura=${720} extraBtn=${BotoesServicos}
+  topo=${(_l, c) => { const pr = c.empresa.config.promocao; return pr?.ativa && promoPct(c.empresa.config, pr.todos === false ? pr.servicos?.[0] : null) ? html`
+    <p class="aviso">Promoção ${pr.nome ? `“${pr.nome}” ` : ''}ligada: <b>${Number(pr.percentual)}% de desconto</b> ${pr.todos === false ? 'nos serviços marcados' : 'em todos os serviços'}${promoPeriodo(pr) ? `, ${promoPeriodo(pr)}` : ''}.</p>` : ''; }}
   select="*, categoria:categorias(nome), servico_profissional(profissional_id), adicional_servico(adicional_id)"
   campos=${['nome', 'descricao', 'categoria_id', 'duracao', 'preco', 'sob_consulta', 'a_partir_de', 'exigir_pix', 'comissao', 'foto_url', 'midias', 'observacoes', 'ativo', 'visivel']}
   numeros=${['duracao', 'preco', 'comissao']}
@@ -212,7 +261,8 @@ export const Servicos = ({ ctx }) => html`<${Crud} ctx=${ctx} titulo="Serviços"
     { label: 'Nome', k: 'nome' },
     { label: 'Categoria', txt: l => l.categoria?.nome || '—' },
     { label: 'Duração', txt: l => duracaoTxt(l.duracao) },
-    { label: 'Preço', txt: l => (l.sob_consulta ? 'Sob consulta' : (l.a_partir_de ? 'a partir de ' : '') + brl(l.preco)) },
+    { label: 'Preço', txt: l => (l.sob_consulta ? 'Sob consulta' : (l.a_partir_de ? 'a partir de ' : '') + brl(l.preco)),
+      render: l => { const pct = l.sob_consulta ? 0 : promoPct(ctx.empresa.config, l.id); return pct ? html`<s class="de">${brl(l.preco)}</s> ${brl(comDesconto(l.preco, pct))} <i class="off">-${pct}%</i>` : (l.sob_consulta ? 'Sob consulta' : (l.a_partir_de ? 'a partir de ' : '') + brl(l.preco)); } },
     { label: 'Status', txt: l => (l.ativo ? 'Ativo' : 'Inativo'), render: l => html`${ativoSelo(l)} ${!l.visivel ? html`<${Selo} tipo="off">Invisível<//>` : ''}` },
   ]}
   Form=${({ f, extra, ctx }) => html`

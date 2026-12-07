@@ -1,12 +1,17 @@
 // Página pública de agendamento (link enviado aos clientes) e Área do Cliente.
 import { html, render, useState, useEffect, db, q, tentar, toast, copiar, Modal, Campo, APP_NOME, CamposExtras, camposFaltando, valorPix, pixCopiaCola, aplicarTema,
-  brl, fone, digitos, fData, hoje, iso, dt, addDias, addMeses, duracaoTxt, DIAS, DIAS_C, MESES, STATUS } from './lib.js';
+  brl, fone, digitos, fData, hoje, iso, dt, addDias, addMeses, duracaoTxt, DIAS, DIAS_C, MESES, STATUS, promoPct, comDesconto, promoPeriodo } from './lib.js';
 
 const slug = new URLSearchParams(location.search).get('e') || '';
 const chaveTel = `cliente:${slug}`;
 const lerTel = () => { try { return localStorage.getItem(chaveTel) || ''; } catch { return ''; } };
 const gravarTel = t => { try { t ? localStorage.setItem(chaveTel, t) : localStorage.removeItem(chaveTel); } catch { /* sem armazenamento */ } };
-const preco = s => (s.sob_consulta ? 'Sob consulta' : (s.a_partir_de ? 'a partir de ' : '') + brl(s.preco));
+let CFG = {}; // configurações públicas da empresa, preenchidas ao carregar a página
+const preco = s => {
+  if (s.sob_consulta) return 'Sob consulta';
+  const pct = promoPct(CFG, s.id), pre = s.a_partir_de ? 'a partir de ' : '';
+  return pct ? html`<s class="de">${brl(s.preco)}</s> ${pre}${brl(comDesconto(s.preco, pct))} <i class="off">-${pct}%</i>` : pre + brl(s.preco);
+};
 const dataLonga = d => `${DIAS[dt(d).getDay()]}, ${fData(d)}`;
 
 /* ---------- calendário com dias e horários livres ---------- */
@@ -113,7 +118,9 @@ function Fluxo({ d, x, inicial, onClose }) {
   const adPossiveis = d.adicionais.filter(a => escolhidos.some(s => s.adicionais.includes(a.id)));
   const adEscolhidos = adPossiveis.filter(a => adics.includes(a.id));
   const equipe = d.equipe.filter(p => escolhidos.every(s => s.profissionais.includes(p.id)));
-  const total = [...escolhidos.filter(s => !s.sob_consulta), ...adEscolhidos].reduce((t, x) => t + Number(x.preco), 0);
+  const precoNoDia = s => comDesconto(s.preco, promoPct(CFG, s.id, quando?.data));
+  const cheio = [...escolhidos.filter(s => !s.sob_consulta), ...adEscolhidos].reduce((t, x) => t + Number(x.preco), 0);
+  const total = escolhidos.filter(s => !s.sob_consulta).reduce((t, s) => t + precoNoDia(s), 0) + adEscolhidos.reduce((t, x) => t + Number(x.preco), 0);
   const duracao = [...escolhidos, ...adEscolhidos].reduce((t, x) => t + Number(x.duracao), 0);
   const profEscolhido = prof ? d.equipe.find(p => p.id === prof) : null;
 
@@ -168,8 +175,9 @@ function Fluxo({ d, x, inicial, onClose }) {
       ${(a ? a.adicionais : adEscolhidos).length ? html`<div class="larga"><dt>Adicionais</dt><dd>${(a ? a.adicionais : adEscolhidos).map(s => s.nome).join(', ')}</dd></div>` : ''}
       <div class="larga"><dt>Profissional</dt><dd>${a ? a.profissional : profEscolhido ? profEscolhido.nome : 'Sem preferência'}</dd></div>
       <div><dt>Duração</dt><dd>${duracaoTxt(duracao)}</dd></div>
-      <div><dt>Valor total</dt><dd>${brl(a ? a.valor_total : total)}</dd></div>
-    </dl>`;
+      <div><dt>Valor total</dt><dd>${!a && total < cheio ? html`<s class="de">${brl(cheio)}</s> ` : ''}${brl(a ? a.valor_total : total)}</dd></div>
+    </dl>
+    ${!a && total >= cheio && promoPct(CFG, null) && escolhidos.some(s => promoPct(CFG, s.id)) ? html`<p class="mudo peq">A promoção vale ${promoPeriodo(CFG.promocao)}; a data escolhida fica fora desse período.</p>` : ''}`;
   const zap = () => {
     const t = `Olá! Acabei de agendar pelo link:\n${feito.servicos.map(s => s.nome).join(', ')}\n${fData(feito.data)} às ${feito.hora_inicio}\nProfissional: ${feito.profissional}\nNome: ${cliente?.nome || nome}`;
     window.open(`https://wa.me/55${digitos(d.empresa.telefone)}?text=${encodeURIComponent(t)}`, '_blank');
@@ -391,7 +399,7 @@ function Pagina() {
   }, []);
   const [conta, setConta] = useState(location.hash === '#conta');
   useEffect(() => {
-    tentar(async () => setD(await q(db.rpc('pub_empresa', { p_slug: slug }))));
+    tentar(async () => { const r = await q(db.rpc('pub_empresa', { p_slug: slug })); CFG = r?.empresa?.config || {}; setD(r); });
     tentar(async () => { const r = await q(db.rpc('pub_extras', { p_slug: slug })); if (r) setX(r); });
     const f = () => setConta(location.hash === '#conta');
     window.addEventListener('hashchange', f);
@@ -411,6 +419,7 @@ function Pagina() {
   const redes = REDES.filter(([k]) => e[k]);
   const midiasDe = s => (x.midias || {})[s.id] || (s.foto_url ? [{ url: s.foto_url, tipo: 'foto' }] : []);
   const catalogo = d.servicos.some(s => midiasDe(s).length);
+  const promo = d.servicos.some(s => !s.sob_consulta && promoPct(CFG, s.id)) ? CFG.promocao : null;
   const grupos = [...d.categorias.map(c => [c, d.servicos.filter(s => s.categoria_id === c.id)]), [{ nome: 'Outros serviços' }, d.servicos.filter(s => !d.categorias.some(c => c.id === s.categoria_id))]].filter(g => g[1].length);
 
   return html`
@@ -429,6 +438,8 @@ function Pagina() {
           ${msg.ativo && (msg.titulo || msg.texto) ? html`<div class="recado ${msg.tipo}"><b>${msg.titulo}</b>${msg.texto ? html`<p>${msg.texto}</p>` : ''}</div>` : ''}
           ${sec.servicos !== false && d.servicos.length ? html`
             <h2 class="secao">Serviços</h2>
+            ${promo ? html`<div class="promo"><b>${promo.nome || 'Promoção'}: ${Number(promo.percentual)}% de desconto</b>
+              <span>${promo.todos === false ? 'nos serviços marcados' : 'em todos os serviços'}${promoPeriodo(promo) ? ' · ' + promoPeriodo(promo) : ''}</span></div>` : ''}
             ${grupos.map(([c, ss]) => html`
               ${grupos.length > 1 || c.id ? html`<h3 class="cat">${c.nome}</h3>` : ''}
               <div class=${catalogo ? 'catalogo' : 'servicos'}>${ss.map(s => {
