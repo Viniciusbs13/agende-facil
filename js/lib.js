@@ -342,12 +342,39 @@ function crc16(s) {
   for (let i = 0; i < s.length; i++) { c ^= s.charCodeAt(i) << 8; for (let b = 0; b < 8; b++) c = c & 0x8000 ? ((c << 1) ^ 0x1021) & 0xffff : (c << 1) & 0xffff; }
   return c.toString(16).toUpperCase().padStart(4, '0');
 }
+const cpfValido = d => { if (!/^\d{11}$/.test(d) || /^(\d)\1{10}$/.test(d)) return false;
+  const dv = n => { let t = 0; for (let i = 0; i < n; i++) t += Number(d[i]) * (n + 1 - i); return (t * 10) % 11 % 10; };
+  return dv(9) === Number(d[9]) && dv(10) === Number(d[10]); };
+const UUID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+// Descobre o tipo da chave quando ele não foi informado (ex.: telefone digitado sem escolher "Telefone").
+export function tipoChavePix(chave, tipo) {
+  const k = String(chave || '').trim(), d = digitos(k);
+  if (tipo) return tipo;
+  if (k.includes('@')) return 'email';
+  if (UUID.test(k)) return 'aleatoria';
+  if (d.length === 14) return 'cnpj';
+  if (d.length === 11) return cpfValido(d) ? 'cpf' : 'telefone';
+  if (d.length === 10 || d.length === 12 || d.length === 13) return 'telefone';
+  return 'cpf';
+}
+// Devolve o problema da chave PIX em texto, ou '' quando está certa.
+export function erroChavePix(chave, tipo) {
+  const k = String(chave || '').trim(), d = digitos(k), t = tipoChavePix(k, tipo);
+  if (!k) return 'Informe a chave PIX.';
+  if (t === 'cpf') return cpfValido(d) ? '' : d.length === 11 && d[2] === '9' ? 'Essa chave parece um celular. Troque o tipo da chave para "Telefone".' : 'O CPF da chave PIX não é válido. Confira os números ou o tipo da chave.';
+  if (t === 'cnpj') return d.length === 14 ? '' : 'O CNPJ da chave PIX deve ter 14 números.';
+  if (t === 'telefone') return /^(55)?\d{10,11}$/.test(d) ? '' : 'O telefone da chave PIX deve ter DDD e número, por exemplo (19) 99999-9999.';
+  if (t === 'email') return /^\S+@\S+\.\S+$/.test(k) ? '' : 'O e-mail da chave PIX não parece válido.';
+  return UUID.test(k) ? '' : 'A chave aleatória tem 32 letras e números, no formato que o banco mostra. Copie e cole do aplicativo do banco.';
+}
 export function pixCopiaCola(pix, valor, nomePadrao) {
   let chave = String(pix.chave || '').trim();
   if (!chave) return '';
+  pix = { ...pix, tipo_chave: tipoChavePix(chave, pix.tipo_chave) };
   if (pix.tipo_chave === 'telefone') chave = '+55' + digitos(chave).replace(/^55(?=\d{10,11}$)/, '');
   else if (pix.tipo_chave === 'cpf' || pix.tipo_chave === 'cnpj') chave = digitos(chave);
   else if (pix.tipo_chave === 'email') chave = chave.toLowerCase();
+  else chave = chave.replace(/\s/g, '').toLowerCase();
   const corpo = tlv('00', '01') + tlv('26', tlv('00', 'br.gov.bcb.pix') + tlv('01', chave)) + tlv('52', '0000') + tlv('53', '986')
     + tlv('54', Number(valor).toFixed(2)) + tlv('58', 'BR') + tlv('59', limpo(pix.nome || nomePadrao, 25) || 'RECEBEDOR') + tlv('60', limpo(pix.cidade, 15) || 'BRASIL')
     + tlv('62', tlv('05', '***')) + '6304';

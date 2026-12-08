@@ -1,6 +1,6 @@
 // Gestão: configurações da empresa, financeiro e registro de atividades.
 import { html, useState, useEffect, db, q, tentar, toast, copiar, useForm, Campo, Chk, Modal, Imagem, Horarios, horariosValidos, Lista, Selo,
-  brl, fData, hoje, addDias, addMeses, linkPublico, FORMAS, MSG_TIPOS, MSG_PADRAO, VARIAVEIS, TIPOS_CAMPO, SeletorRamo, SeletorCor } from './lib.js';
+  brl, fData, hoje, addDias, addMeses, linkPublico, FORMAS, MSG_TIPOS, MSG_PADRAO, VARIAVEIS, TIPOS_CAMPO, SeletorRamo, SeletorCor, tipoChavePix, erroChavePix } from './lib.js';
 
 /* ================= configurações ================= */
 const op = pares => pares.map(([v, t]) => html`<option value=${v}>${t}</option>`);
@@ -32,7 +32,10 @@ export function Configuracoes({ ctx, so }) {
     if (!/^[a-z0-9-]{2,40}$/.test(v.slug || '')) return toast('O endereço da página deve ter de 2 a 40 letras minúsculas, números ou hífen.', 'erro');
     if (!horariosValidos(v.horarios)) return toast('Confira os horários de funcionamento: o início deve ser antes do fim.', 'erro');
     if (pix.ativo && (pix.modo || 'manual') === 'manual' && !String(pix.chave || '').trim()) return toast('Informe a chave PIX ou desative a cobrança pelo link.', 'erro');
+    const manual = pix.ativo && (pix.modo || 'manual') === 'manual';
+    if (manual && erroChavePix(pix.chave, pix.tipo_chave)) return toast(erroChavePix(pix.chave, pix.tipo_chave), 'erro');
     const { id, criado_em, ...dados } = v;
+    if (manual) dados.config = { ...dados.config, pix: { ...pix, chave: String(pix.chave).trim(), tipo_chave: tipoChavePix(pix.chave, pix.tipo_chave) } };
     Object.keys(dados).forEach(k => { if (dados[k] === '') dados[k] = null; });
     if (await tentar(() => q(db.from('empresas').update(dados).eq('id', id)), 'Configurações salvas.')) { setSujo(false); ctx.recarregar(); }
   };
@@ -158,9 +161,9 @@ export function Configuracoes({ ctx, so }) {
               <p class="mudo peq">O cliente vê o QR code e o código copia e cola da sua chave. O dinheiro cai direto na sua conta; você confere e registra o pagamento no agendamento.</p>
               <div class="grade2">
                 <${Campo} label="Tipo da chave">
-                  <select value=${pix.tipo_chave || 'cpf'} onChange=${e => setPix({ tipo_chave: e.target.value })}>${op([['cpf', 'CPF'], ['cnpj', 'CNPJ'], ['email', 'E-mail'], ['telefone', 'Telefone'], ['aleatoria', 'Aleatória']])}</select>
+                  <select value=${tipoChavePix(pix.chave, pix.tipo_chave)} onChange=${e => setPix({ tipo_chave: e.target.value })}>${op([['cpf', 'CPF'], ['cnpj', 'CNPJ'], ['email', 'E-mail'], ['telefone', 'Telefone'], ['aleatoria', 'Aleatória']])}</select>
                 <//>
-                <${Campo} label="Chave PIX" req><input value=${pix.chave || ''} onInput=${e => setPix({ chave: e.target.value })} /><//>
+                <${Campo} label="Chave PIX" req dica="Confira se o tipo ao lado é o mesmo da chave. Um celular precisa estar como Telefone, senão o banco recusa o QR code."><input value=${pix.chave || ''} onInput=${e => setPix({ chave: e.target.value })} /><//>
                 <${Campo} label="Nome do recebedor" dica="Como aparece no banco. Até 25 letras, sem acentos."><input value=${pix.nome || ''} onInput=${e => setPix({ nome: e.target.value })} placeholder=${v.nome} /><//>
                 <${Campo} label="Cidade do recebedor"><input value=${pix.cidade || ''} onInput=${e => setPix({ cidade: e.target.value })} placeholder=${v.cidade || ''} /><//>
               </div>
