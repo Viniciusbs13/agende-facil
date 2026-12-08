@@ -191,8 +191,8 @@ export function Configuracoes({ ctx, so }) {
         <section class="bloco">
           <h2>Aparência</h2>
           <div class="grade2">
-            <${Campo} label="Logo"><${Imagem} valor=${v.logo_url} onChange=${u => set('logo_url', u)} pasta=${v.id} redonda /><//>
-            <${Campo} label="Imagem de capa"><${Imagem} valor=${v.capa_url} onChange=${u => set('capa_url', u)} pasta=${v.id} /><//>
+            <${Campo} label="Logo" dica="Imagem quadrada, de 500 × 500 px ou maior. Ela aparece em formato arredondado."><${Imagem} valor=${v.logo_url} onChange=${u => set('logo_url', u)} pasta=${v.id} redonda /><//>
+            <${Campo} label="Imagem de capa (banner)" dica="Imagem deitada, na proporção 3:1. Tamanho ideal: 1920 × 640 px. Deixe o que importa no centro e evite textos: o celular corta as laterais, o computador corta em cima e embaixo, e a parte de baixo fica atrás do cartão com o nome."><${Imagem} valor=${v.capa_url} onChange=${u => set('capa_url', u)} pasta=${v.id} /><//>
             <${Campo} label="Texto abaixo do nome da empresa"><input ...${txt('slogan')} /><//>
           </div>
           <${Campo} label="Cor do sistema e da página" dica="Vale para o seu painel e para a página que seus clientes veem.">
