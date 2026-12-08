@@ -225,7 +225,56 @@ function Promocao({ linhas, ctx }) {
         ${exemplo && pctEx > 0 && pctEx < 100 ? html`<p class="aviso">Exemplo: ${exemplo.nome} passa de <s>${brl(exemplo.preco)}</s> para <b>${brl(comDesconto(exemplo.preco, pctEx))}</b>.</p>` : ''}
       <//>` : ''}`;
 }
-const BotoesServicos = p => html`<${Promocao} ...${p} /><${Ordenar} ...${p} />`;
+// Sugestões ao escolher um serviço e oferta para quem vai sair da página sem agendar.
+function VenderMais({ linhas, ctx }) {
+  const [v, setV] = useState(null);
+  const cfg = ctx.empresa.config, sg = cfg.sugestoes || {}, of = cfg.oferta_saida || {};
+  const set = (k, x) => setV(o => ({ ...o, [k]: x }));
+  const cobraveis = linhas.filter(s => !s.sob_consulta);
+  const abrir = () => setV({ sAtiva: sg.ativa !== false, sModo: sg.modo === 'manual' ? 'manual' : 'auto', sServicos: sg.servicos || [], sTitulo: sg.titulo || '',
+    oAtiva: !!of.ativa, oPct: of.percentual ?? 10, oTitulo: of.titulo || '', oTexto: of.texto || '', oBotao: of.botao || '' });
+  const salvar = async () => {
+    const pct = Number(v.oPct) || 0;
+    if (v.sAtiva && v.sModo === 'manual' && !v.sServicos.length) return toast('Marque ao menos um serviço para sugerir, ou escolha a sugestão automática.', 'erro');
+    if (v.oAtiva && (pct < 0 || pct >= 100)) return toast('O desconto da oferta deve ficar entre 0 e 99.', 'erro');
+    const config = { ...cfg, sugestoes: { ativa: v.sAtiva, modo: v.sModo, servicos: v.sModo === 'manual' ? v.sServicos : [], titulo: v.sTitulo.trim() },
+      oferta_saida: { ativa: v.oAtiva, percentual: pct, titulo: v.oTitulo.trim(), texto: v.oTexto.trim(), botao: v.oBotao.trim() } };
+    const ok = await tentar(() => q(db.from('empresas').update({ config }).eq('id', ctx.empresa.id)), 'Salvo. Já vale na sua página de agendamento.');
+    if (ok) { setV(null); ctx.recarregar(); }
+  };
+  return html`
+    <button class="btn sec" onClick=${abrir}>Vender mais</button>
+    ${v ? html`
+      <${Modal} titulo="Vender mais" onClose=${() => setV(null)} largura=${580}
+        rodape=${html`<span class="espaco"></span><button class="btn sec" onClick=${() => setV(null)}>Cancelar</button><button class="btn" onClick=${salvar}>Salvar</button>`}>
+        <div class="bloco-vm">
+          <h3>Sugestões ao escolher um serviço</h3>
+          <${Chk} label="Sugerir outros serviços" dica="Depois que o cliente escolhe um serviço, aparecem até 3 sugestões para ele adicionar no mesmo horário." checked=${v.sAtiva} onChange=${e => set('sAtiva', e.target.checked)} />
+          ${v.sAtiva ? html`
+            <${Campo} label="O que sugerir">
+              <select value=${v.sModo} onChange=${e => set('sModo', e.target.value)}>
+                <option value="auto">Automático: serviços da mesma categoria primeiro</option><option value="manual">Só os serviços que eu marcar</option>
+              </select>
+            <//>
+            ${v.sModo === 'manual' ? html`<${Marcar} itens=${cobraveis} valor=${v.sServicos} onChange=${x => set('sServicos', x)} todos="Selecionar todos os serviços" />` : ''}
+            <${Campo} label="Título das sugestões" dica="Opcional."><input value=${v.sTitulo} maxlength="40" placeholder="Aproveite e adicione" onInput=${e => set('sTitulo', e.target.value)} /><//>
+            ${cfg.multiplos_servicos === false ? html`<p class="aviso">As sugestões só aparecem se a sua página permitir agendar mais de um serviço por vez. Hoje essa opção está desligada.</p>` : ''}` : ''}
+        </div>
+        <div class="bloco-vm">
+          <h3>Oferta para quem vai sair</h3>
+          <${Chk} label="Mostrar uma oferta quando a pessoa for sair sem agendar" dica="Aparece uma vez por visita. No computador, quando o mouse sai da página; no celular, quando a pessoa aperta voltar ou troca de aplicativo e retorna." checked=${v.oAtiva} onChange=${e => set('oAtiva', e.target.checked)} />
+          ${v.oAtiva ? html`
+            <div class="grade2">
+              <${Campo} label="Desconto (%)" dica="Use 0 para mostrar só o convite, sem desconto."><input type="number" min="0" max="99" step="1" value=${v.oPct} onInput=${e => set('oPct', e.target.value)} /><//>
+              <${Campo} label="Texto do botão" dica="Opcional."><input value=${v.oBotao} maxlength="30" placeholder="Quero meu desconto" onInput=${e => set('oBotao', e.target.value)} /><//>
+              <${Campo} label="Título" dica="Opcional."><input value=${v.oTitulo} maxlength="50" placeholder="Espere, antes de ir" onInput=${e => set('oTitulo', e.target.value)} /><//>
+              <${Campo} label="Mensagem" dica="Opcional."><input value=${v.oTexto} maxlength="120" placeholder="Agende agora e ganhe desconto nos serviços." onInput=${e => set('oTexto', e.target.value)} /><//>
+            </div>
+            <p class="mudo peq">O desconto vale em todos os serviços para quem aceitar e agendar na mesma visita. Não soma com a promoção: vale o maior dos dois. Adicionais não entram.</p>` : ''}
+        </div>
+      <//>` : ''}`;
+}
+const BotoesServicos = p => html`<${Promocao} ...${p} /><${VenderMais} ...${p} /><${Ordenar} ...${p} />`;
 
 export const Servicos = ({ ctx }) => html`<${Crud} ctx=${ctx} titulo="Serviços" singular="serviço" btnNovo="Adicionar serviço"
   tabela="servicos" ordem="ordem" largura=${720} extraBtn=${BotoesServicos}

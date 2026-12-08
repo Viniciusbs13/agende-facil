@@ -7,9 +7,17 @@ const chaveTel = `cliente:${slug}`;
 const lerTel = () => { try { return localStorage.getItem(chaveTel) || ''; } catch { return ''; } };
 const gravarTel = t => { try { t ? localStorage.setItem(chaveTel, t) : localStorage.removeItem(chaveTel); } catch { /* sem armazenamento */ } };
 let CFG = {}; // configurações públicas da empresa, preenchidas ao carregar a página
+let OFERTA = false; // desconto da oferta de saída aceito nesta visita
+let FEZ = false; // já agendou nesta visita: a oferta de saída não aparece mais
+const chaveOf = `oferta:${slug}`;
+const guardado = k => { try { return sessionStorage.getItem(k); } catch { return null; } };
+const guardar = (k, v) => { try { sessionStorage.setItem(k, v); } catch { /* sem armazenamento */ } };
+const ofertaPct = () => { const o = CFG.oferta_saida, p = o && o.ativa ? Number(o.percentual) || 0 : 0; return p > 0 && p < 100 ? p : 0; };
+// desconto de um serviço: o maior entre a promoção e a oferta de saída aceita (não somam)
+const pctDe = (s, data) => (s.sob_consulta ? 0 : Math.max(promoPct(CFG, s.id, data), OFERTA ? ofertaPct() : 0));
 const preco = s => {
   if (s.sob_consulta) return 'Sob consulta';
-  const pct = promoPct(CFG, s.id), pre = s.a_partir_de ? 'a partir de ' : '';
+  const pct = pctDe(s), pre = s.a_partir_de ? 'a partir de ' : '';
   return pct ? html`<s class="de">${brl(s.preco)}</s> ${pre}${brl(comDesconto(s.preco, pct))} <i class="off">-${pct}%</i>` : pre + brl(s.preco);
 };
 const dataLonga = d => `${DIAS[dt(d).getDay()]}, ${fData(d)}`;
@@ -113,17 +121,30 @@ function Fluxo({ d, x, inicial, onClose }) {
   const [extras, setExtras] = useState({});
   const [feito, setFeito] = useState(null);
   const [oc, setOc] = useState(false);
+  const [base, setBase] = useState([]); // serviços que o cliente escolheu por conta própria, antes das sugestões
 
   const escolhidos = d.servicos.filter(s => servs.includes(s.id));
   const adPossiveis = d.adicionais.filter(a => escolhidos.some(s => s.adicionais.includes(a.id)));
   const adEscolhidos = adPossiveis.filter(a => adics.includes(a.id));
   const equipe = d.equipe.filter(p => escolhidos.every(s => s.profissionais.includes(p.id)));
-  const precoNoDia = s => comDesconto(s.preco, promoPct(CFG, s.id, quando?.data));
+  const precoNoDia = s => comDesconto(s.preco, pctDe(s, quando?.data));
   const cheio = [...escolhidos.filter(s => !s.sob_consulta), ...adEscolhidos].reduce((t, x) => t + Number(x.preco), 0);
   const total = escolhidos.filter(s => !s.sob_consulta).reduce((t, s) => t + precoNoDia(s), 0) + adEscolhidos.reduce((t, x) => t + Number(x.preco), 0);
   const duracao = [...escolhidos, ...adEscolhidos].reduce((t, x) => t + Number(x.duracao), 0);
   const profEscolhido = prof ? d.equipe.find(p => p.id === prof) : null;
 
+  // sugestões: outros serviços que combinam com o que foi escolhido (mesma categoria primeiro) e que algum profissional faz junto
+  const sug = CFG.sugestoes || {};
+  const fazJunto = ids => d.equipe.some(p => ids.every(id => (d.servicos.find(s => s.id === id)?.profissionais || []).includes(p.id)));
+  const sugerir = ids => {
+    if (sug.ativa === false || cfg.multiplos_servicos === false || !ids.length) return [];
+    const cats = d.servicos.filter(s => ids.includes(s.id)).map(s => s.categoria_id);
+    const lista = sug.modo === 'manual' ? (sug.servicos || []).map(id => d.servicos.find(s => s.id === id)).filter(Boolean)
+      : [...d.servicos].sort((a, b) => cats.includes(b.categoria_id) - cats.includes(a.categoria_id));
+    return lista.filter(s => !ids.includes(s.id) && !s.sob_consulta && fazJunto([...ids, s.id])).slice(0, 3);
+  };
+  const sugeridos = sugerir(base).filter(s => servs.includes(s.id) || fazJunto([...servs, s.id]));
+  const temExtra = adPossiveis.length || sugeridos.length;
   const alternar = id => {
     setQuando(null);
     if (cfg.multiplos_servicos === false) return setServs([id]);
@@ -132,7 +153,8 @@ function Fluxo({ d, x, inicial, onClose }) {
   const aposServicos = () => {
     if (!servs.length) return toast('Escolha ao menos um serviço.', 'erro');
     if (equipe.length === 0) return toast('Nenhum profissional realiza todos esses serviços juntos. Agende-os separadamente.', 'erro');
-    if (adPossiveis.length) return setEtapa('adicionais');
+    setBase(servs);
+    if (adPossiveis.length || sugerir(servs).length) return setEtapa('adicionais');
     aposAdicionais();
   };
   const aposAdicionais = () => {
@@ -154,15 +176,15 @@ function Fluxo({ d, x, inicial, onClose }) {
     if (falta.length) return toast(`Preencha: ${falta.join(', ')}.`, 'erro');
     setOc(true);
     const r = await tentar(() => q(db.rpc('pub_agendar', { p_slug: slug, p_servicos: servs, p_adicionais: adEscolhidos.map(a => a.id), p_prof: prof || null,
-      p_data: quando.data, p_hora: quando.hora, p_nome: cliente?.nome || nome, p_telefone: tel, p_nascimento: nasc || null, p_obs: obs || null })));
+      p_data: quando.data, p_hora: quando.hora, p_nome: cliente?.nome || nome, p_telefone: tel, p_nascimento: nasc || null, p_obs: obs || null, p_oferta: OFERTA })));
     setOc(false);
     if (r) {
       if (Object.keys(extras).length) await tentar(() => q(db.rpc('pub_campos', { p_slug: slug, p_telefone: tel, p_id: r.id, p_campos: extras })));
-      gravarTel(digitos(tel)); setFeito(r); setEtapa('ok');
+      gravarTel(digitos(tel)); FEZ = true; setFeito(r); setEtapa('ok');
     }
   };
-  const voltar = { adicionais: 'servicos', profissional: adPossiveis.length ? 'adicionais' : 'servicos',
-    horario: equipe.length > 1 ? 'profissional' : adPossiveis.length ? 'adicionais' : 'servicos',
+  const voltar = { adicionais: 'servicos', profissional: temExtra ? 'adicionais' : 'servicos',
+    horario: equipe.length > 1 ? 'profissional' : temExtra ? 'adicionais' : 'servicos',
     telefone: 'horario', dados: 'telefone', revisao: 'horario' }[etapa];
 
   const titulos = { servicos: 'Escolha os serviços', adicionais: 'Deseja adicionar algo?', profissional: 'Escolha o profissional', horario: 'Selecione um dia e horário',
@@ -210,11 +232,20 @@ function Fluxo({ d, x, inicial, onClose }) {
         <p class="mudo centro">${servs.length ? `${servs.length} serviço(s) · ${duracaoTxt(duracao)} · ${brl(total)}` : 'Nenhum serviço selecionado'}</p>` : ''}
 
       ${etapa === 'adicionais' ? html`
+        ${sugeridos.length ? html`
+          <p class="sug-tit"><b>${sug.titulo || 'Aproveite e adicione'}</b><span>Combina com o que você escolheu e fica tudo no mesmo horário.</span></p>
+          <div class="opcoes">${sugeridos.map(s => html`
+            <button class="opcao ${servs.includes(s.id) ? 'on' : ''}" onClick=${() => { setQuando(null); setServs(servs.includes(s.id) ? servs.filter(x => x !== s.id) : [...servs, s.id]); }}>
+              <i class="caixinha"></i><span><b>${s.nome}</b>${s.descricao ? html`<small>${s.descricao}</small>` : ''}</span>
+              <span class="lado"><b>+ ${preco(s)}</b><small>+ ${duracaoTxt(s.duracao)}</small></span>
+            </button>`)}</div>
+          ${adPossiveis.length ? html`<p class="sug-tit"><b>Adicionais</b></p>` : ''}` : ''}
         <div class="opcoes">${adPossiveis.map(a => html`
           <button class="opcao ${adics.includes(a.id) ? 'on' : ''}" onClick=${() => { setQuando(null); setAdics(adics.includes(a.id) ? adics.filter(x => x !== a.id) : [...adics, a.id]); }}>
             <i class="caixinha"></i><span><b>${a.nome}</b>${a.descricao ? html`<small>${a.descricao}</small>` : ''}</span>
             <span class="lado"><b>+${brl(a.preco)}</b>${a.duracao ? html`<small>+${a.duracao} min</small>` : ''}</span>
-          </button>`)}</div>` : ''}
+          </button>`)}</div>
+        <p class="mudo centro">${servs.length} serviço(s)${adEscolhidos.length ? ` + ${adEscolhidos.length} adicional(is)` : ''} · ${duracaoTxt(duracao)} · ${brl(total)}</p>` : ''}
 
       ${etapa === 'profissional' ? html`
         <div class="opcoes">
@@ -375,6 +406,23 @@ function VerServico({ s, ms, onClose, onAgendar }) {
     </div>`;
 }
 
+/* ---------- oferta de saída ---------- */
+function Saida({ o, pct, onAceitar, onClose }) {
+  useEffect(() => { const f = e => e.key === 'Escape' && onClose(); document.addEventListener('keydown', f); return () => document.removeEventListener('keydown', f); }, []);
+  return html`
+    <div class="fundo-modal saida-fundo" onClick=${e => e.target === e.currentTarget && onClose()}>
+      <div class="saida" role="dialog" aria-label="Oferta">
+        <button class="x" onClick=${onClose} aria-label="Fechar">×</button>
+        ${pct ? html`<div class="saida-pct"><b>${pct}%</b><span>de desconto</span></div>` : ''}
+        <h2>${o.titulo || 'Espere, antes de ir'}</h2>
+        <p>${o.texto || (pct ? `Agende agora e ganhe ${pct}% de desconto nos serviços.` : 'Garanta seu horário agora. Leva menos de um minuto.')}</p>
+        <button class="btn grande largo" onClick=${onAceitar}>${o.botao || (pct ? 'Quero meu desconto' : 'Agendar agora')}</button>
+        <button class="btn link" onClick=${onClose}>Agora não</button>
+        ${pct ? html`<small class="mudo">O desconto vale para agendar agora, nesta visita.</small>` : ''}
+      </div>
+    </div>`;
+}
+
 /* ---------- página ---------- */
 const REDES = [['instagram', 'Instagram'], ['facebook', 'Facebook'], ['tiktok', 'TikTok'], ['youtube', 'YouTube'], ['twitter', 'X']];
 function Pagina() {
@@ -384,6 +432,29 @@ function Pagina() {
   const [ver, setVer] = useState(null);
   const [zoom, setZoom] = useState(null);
   const [volta, setVolta] = useState(0);
+  const [saida, setSaida] = useState(false);
+  const [, setOferta] = useState(false);
+  const aceitar = () => { if (ofertaPct()) { OFERTA = true; guardar(chaveOf, '1'); setOferta(true); } setSaida(false); if (!fluxo) setFluxo({}); };
+  // oferta de saída: aparece uma vez por visita quando a pessoa vai embora sem agendar
+  useEffect(() => {
+    const o = CFG.oferta_saida;
+    if (!d?.empresa || !o?.ativa) return;
+    if (guardado(chaveOf) === '1' && ofertaPct()) { OFERTA = true; setOferta(true); }
+    if (guardado(chaveOf + ':vista')) return;
+    const ini = Date.now(); let clique = 0, armado = false, saiu = false, visto = false;
+    const abrir = () => {
+      if (visto || FEZ || Date.now() - ini < 4000 || location.hash === '#conta') return;
+      visto = true; guardar(chaveOf + ':vista', '1'); setSaida(true);
+    };
+    const mouse = e => { if (!e.relatedTarget && e.clientY <= 0) abrir(); };
+    const toque = () => { clique = Date.now(); if (!armado) { armado = true; try { history.pushState({ saida: 1 }, ''); } catch { /* sem histórico */ } } };
+    const pop = e => { if (!(e.state && e.state.saida) && Date.now() - clique > 600) abrir(); };
+    const vis = () => { if (document.visibilityState === 'hidden') saiu = true; else if (saiu) abrir(); };
+    document.addEventListener('mouseout', mouse); document.addEventListener('pointerdown', toque, true);
+    window.addEventListener('popstate', pop); document.addEventListener('visibilitychange', vis);
+    return () => { document.removeEventListener('mouseout', mouse); document.removeEventListener('pointerdown', toque, true);
+      window.removeEventListener('popstate', pop); document.removeEventListener('visibilitychange', vis); };
+  }, [d]);
   // retorno do Mercado Pago: confere o pagamento e mostra a Área do Cliente
   useEffect(() => {
     const pg = new URLSearchParams(location.search).get('pg');
@@ -438,6 +509,7 @@ function Pagina() {
           ${msg.ativo && (msg.titulo || msg.texto) ? html`<div class="recado ${msg.tipo}"><b>${msg.titulo}</b>${msg.texto ? html`<p>${msg.texto}</p>` : ''}</div>` : ''}
           ${sec.servicos !== false && d.servicos.length ? html`
             <h2 class="secao">Serviços</h2>
+            ${OFERTA && ofertaPct() ? html`<div class="promo"><b>Seu desconto de ${ofertaPct()}% está ativo</b><span>vale para agendar agora, nesta visita</span></div>` : ''}
             ${promo ? html`<div class="promo"><b>${promo.nome || 'Promoção'}: ${Number(promo.percentual)}% de desconto</b>
               <span>${promo.todos === false ? 'nos serviços marcados' : 'em todos os serviços'}${promoPeriodo(promo) ? ' · ' + promoPeriodo(promo) : ''}</span></div>` : ''}
             ${grupos.map(([c, ss]) => html`
@@ -484,6 +556,7 @@ function Pagina() {
       ${zoom ? html`<div class="zoom" onClick=${() => setZoom(null)} role="dialog" aria-label="Foto ampliada"><img src=${zoom} alt="Foto da empresa" /><button class="x" aria-label="Fechar">×</button></div>` : ''}
       <footer class="rodape-pub">Agendamento online por <b>${APP_NOME}</b></footer>
       ${fluxo ? html`<${Fluxo} d=${d} x=${x} inicial=${fluxo.servico} onClose=${() => setFluxo(null)} />` : ''}
+      ${saida ? html`<${Saida} o=${CFG.oferta_saida || {}} pct=${ofertaPct()} onAceitar=${aceitar} onClose=${() => setSaida(false)} />` : ''}
     </div>`;
 }
 
