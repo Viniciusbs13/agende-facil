@@ -54,7 +54,13 @@ function Editor({ p, extra, inicial, onClose, onSalvo }) {
   };
   const excluir = async () => {
     if (!confirm(`Excluir "${f.v.nome}"? Essa ação não pode ser desfeita.`)) return;
-    if (await tentar(() => q(db.from(p.tabela).delete().eq('id', f.v.id)), 'Excluído.')) onSalvo();
+    try { await q(db.from(p.tabela).delete().eq('id', f.v.id)); toast('Excluído.'); return onSalvo(); } catch (e) {
+      // item com histórico (agendamentos etc.): não dá para apagar, mas dá para desativar
+      if (e.code !== '23503' || !p.campos.includes('ativo')) return toast(e.message, 'erro');
+    }
+    if (f.v.ativo === false) return toast(`"${f.v.nome}" tem agendamentos no histórico e por isso não pode ser excluído. Como já está inativo, não aparece mais para novos agendamentos.`, 'aviso');
+    if (!confirm(`"${f.v.nome}" tem agendamentos no histórico e por isso não pode ser excluído.\n\nQuer desativar? Assim some da página de agendamento e de novos agendamentos, e o histórico continua guardado.`)) return;
+    if (await tentar(() => q(db.from(p.tabela).update({ ativo: false }).eq('id', f.v.id)), 'Desativado.')) onSalvo();
   };
   const podeExcluir = !novo && p.ctx.nivel === 4 && !(p.naoExcluir && p.naoExcluir(f.v, p.ctx));
   return html`

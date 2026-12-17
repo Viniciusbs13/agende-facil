@@ -77,7 +77,13 @@ const ERROS = {
 };
 export async function q(promessa) {
   const { data, error } = await promessa;
-  if (error) throw new Error(ERROS[error.code] || error.message || 'Erro inesperado.');
+  if (error) {
+    const txt = `${error.message || ''} ${error.details || ''}`;
+    const msg = /profissionais_email_uq/.test(txt) ? 'Este e-mail já está sendo usado por outro profissional, nesta ou em outra empresa. Cada e-mail só pode pertencer a uma pessoa. Use outro e-mail ou deixe o campo em branco.'
+      : /profissionais_user_id_key/.test(txt) ? 'Essa pessoa já tem acesso em outra empresa com este e-mail.'
+      : ERROS[error.code] || error.message || 'Erro inesperado.';
+    throw Object.assign(new Error(msg), { code: error.code });
+  }
   return data;
 }
 export async function tentar(fn, msgOk) {
