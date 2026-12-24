@@ -115,6 +115,13 @@ tr.clicavel td:first-child { font-weight: 600; }
 .cartao { padding: 17px 19px; display: flex; flex-direction: column; gap: 3px; box-shadow: 1px 0 0 var(--linha), 0 1px 0 var(--linha); }
 .cartao > span { color: var(--mudo); font-size: 13px; } .cartao > b { font: 600 25px/1.15 var(--titulo); letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
 .bloco .cartoes { box-shadow: none; margin-bottom: 0; }
+.nota-comissao { margin: -6px 0 18px; } .bloco .nota-comissao { margin: 12px 0 0; }
+.ganhos { list-style: none; margin: 0; padding: 0; } .ganhos li { display: flex; gap: 14px; align-items: center; padding: 11px 0; border-top: 1px solid var(--linha); }
+.ganhos li:first-child { border-top: 0; padding-top: 0; } .ganhos li:last-child { padding-bottom: 0; }
+.ganhos .quando { display: flex; flex-direction: column; flex: none; min-width: 74px; font-size: 13px; color: var(--mudo); } .ganhos .quando b { color: var(--tinta); font: 600 17px var(--titulo); }
+.ganhos .quem { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; } .ganhos .quem b { font-weight: 600; }
+.ganhos .valor { flex: none; font: 600 15px var(--titulo); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ganhos .total { font-weight: 600; } .ganhos .total .valor { font-size: 18px; }
 
 /* entrada */
 .entrada { min-height: 100vh; display: grid; place-items: center; padding: 20px; background: #0d0c22; position: relative; overflow: hidden; color: #fff; }
@@ -319,6 +326,12 @@ tr.clicavel td:first-child { font-weight: 600; }
 .lista-passos { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; } .lista-passos li { padding-left: 2px; }
 .teste-pix { text-align: center; } .teste-pix .resumo, .teste-pix .lista-passos, .teste-pix .recado { text-align: left; } .teste-pix dd { word-break: break-all; } .lista-passos b { word-break: break-all; }
 .mp-conta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-bottom: 10px; }
+/* Configurações > Pagamentos: os ajustes de cada forma ficam logo abaixo da caixa que a liga */
+.forma-pg { border: 1px solid var(--borda); border-radius: 16px; padding: 14px 16px 2px; margin: 0 0 16px 28px; }
+@media (max-width: 860px) { .forma-pg { margin-left: 0; } }
+/* página do cliente: escolha entre PIX e cartão quando a empresa aceita os dois */
+.abas.formas { display: grid; grid-template-columns: 1fr 1fr; width: auto; margin: 6px 0 14px; } .abas.formas button { padding: 13px 10px; }
+.pix > p:first-child { margin-top: 14px; }
 /* com uma janela aberta na Área do Cliente, o atalho do topo fica atrás do fundo escuro */
 .sem-rolagem .pub > .faixa { z-index: 1; }
 @media (max-width: 860px) { .modelo textarea { margin-left: 0; width: 100%; } }
