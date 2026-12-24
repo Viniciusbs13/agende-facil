@@ -309,7 +309,18 @@ tr.clicavel td:first-child { font-weight: 600; }
 .relatorio .barra-agenda select { width: auto; }
 .so-impressao { display: none; }
 .modelo { padding: 12px 0; border-top: 1px solid var(--linha); } .modelo textarea { margin-left: 28px; width: calc(100% - 28px); }
-.pix { border: 1px solid var(--borda); border-radius: 16px; padding: 4px 16px 16px; margin: 14px 0; text-align: center; } .pix img { border-radius: 12px; margin: 4px auto 12px; display: block; } .pix .linha { margin-top: 4px; }
+.pix { border: 1px solid var(--borda); border-radius: 16px; padding: 4px 16px 16px; margin: 14px 0; text-align: center; } .pix .linha { margin-top: 4px; }
+/* QR code do PIX: sempre em fundo branco, sem cantos cortados e com folga em volta, para o leitor do banco reconhecer */
+.qr-pix { display: grid; gap: 10px; justify-items: center; margin: 8px 0 12px; }
+.qr-quadro { width: min(100%, 256px); aspect-ratio: 1; padding: 6px; background: #fff; border: 1px solid var(--borda); border-radius: 14px; display: grid; place-items: center; }
+.qr-quadro img { display: block; width: 100%; height: auto; }
+.codigo-pix { width: 100%; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--mudo); word-break: break-all; user-select: all; -webkit-user-select: all;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.lista-passos { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; } .lista-passos li { padding-left: 2px; }
+.teste-pix { text-align: center; } .teste-pix .resumo, .teste-pix .lista-passos, .teste-pix .recado { text-align: left; } .teste-pix dd { word-break: break-all; } .lista-passos b { word-break: break-all; }
+.mp-conta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-bottom: 10px; }
+/* com uma janela aberta na Área do Cliente, o atalho do topo fica atrás do fundo escuro */
+.sem-rolagem .pub > .faixa { z-index: 1; }
 @media (max-width: 860px) { .modelo textarea { margin-left: 0; width: 100%; } }
 @media print {
   .lateral, .topo, .veu, .nao-imprimir, .toasts { display: none !important; }
