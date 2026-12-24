@@ -1,5 +1,5 @@
 // Relatórios operacional e financeiro, com gráficos, exportação e impressão (salvar em PDF).
-import { html, useState, useEffect, useMemo, db, q, tentar, brl, fData, hoje, dt, addDias, h5, DIAS_C, MESES, STATUS } from './lib.js';
+import { html, useState, useEffect, useMemo, db, q, tentar, brl, fData, hoje, dt, addDias, h5, DIAS_C, MESES, STATUS, calculoComissao, regraComissao } from './lib.js';
 
 const diasEntre = (a, b) => Math.round((dt(b) - dt(a)) / 864e5);
 const pct = x => (x == null ? '—' : `${x}%`);
@@ -66,18 +66,24 @@ export function RelatorioOperacional({ ctx }) {
   const [serv, setServ] = useState('');
   const [base, setBase] = useState(null);
   const [d, setD] = useState(null);
+  // Quem não administra vê só os próprios atendimentos e, em reais, só a própria comissão.
+  const colab = ctx.nivel < 3;
+  const soMeus = c => (colab ? c.eq('profissional_id', ctx.prof.id) : c);
   useEffect(() => { tentar(async () => {
-    const [profs, servicos] = await Promise.all([q(db.from('profissionais').select('id,nome,comissao').order('nome')), q(db.from('servicos').select('id,nome,comissao').order('nome'))]);
-    setBase({ profs: ctx.nivel >= 3 ? profs : profs.filter(p => p.id === ctx.prof.id), servicos });
+    const equipe = db.from('profissionais').select('id,nome,comissao').order('nome');
+    const [profs, servicos] = await Promise.all([q(colab ? equipe.eq('id', ctx.prof.id) : equipe), q(db.from('servicos').select('id,nome,comissao').order('nome'))]);
+    setBase({ profs, servicos });
   }); }, []);
   useEffect(() => { tentar(async () => {
     const n = diasEntre(de, ate) + 1;
     const arg = (a, b) => ({ p_inicio: a, p_fim: b, p_prof: prof || null, p_servico: serv || null });
-    const [ags, atual, ant] = await Promise.all([
-      q(db.from('agendamentos').select('id,data,hora_inicio,status,valor_total,servicos,profissional_id,cliente:clientes(nome)').gte('data', de).lte('data', ate).order('data').limit(5000)),
+    const [ags, atual, ant, antes] = await Promise.all([
+      q(soMeus(db.from('agendamentos').select('id,data,hora_inicio,status,valor_total,servicos,profissional_id,cliente:clientes(nome)')).gte('data', de).lte('data', ate).order('data').limit(5000)),
       q(db.rpc('estatisticas', arg(de, ate))), q(db.rpc('estatisticas', arg(addDias(de, -n), addDias(de, -1)))),
+      // período anterior, só para comparar a comissão dela
+      colab ? q(soMeus(db.from('agendamentos').select('data,valor_total,servicos,profissional_id')).eq('status', 'concluido').gte('data', addDias(de, -n)).lte('data', addDias(de, -1)).limit(5000)) : [],
     ]);
-    setD({ ags, atual, ant });
+    setD({ ags, atual, ant, antes });
   }); }, [de, ate, prof, serv]);
 
   const r = useMemo(() => {
@@ -86,14 +92,16 @@ export function RelatorioOperacional({ ctx }) {
     const validos = ags.filter(a => a.status !== 'cancelado');
     const horas = validos.map(a => Number(h5(a.hora_inicio).slice(0, 2)));
     const h0 = horas.length ? Math.min(...horas) : 8, h1 = horas.length ? Math.max(...horas) : 18;
-    const modoServico = ctx.empresa.config.modo_comissao === 'servico';
-    const comissao = a => {
-      if (!modoServico) return Number(a.valor_total) * (Number(base.profs.find(p => p.id === a.profissional_id)?.comissao) || 0) / 100;
-      const soma = a.servicos.reduce((t, s) => t + Number(s.preco), 0);
-      return a.servicos.reduce((t, s) => t + Number(a.valor_total) * (soma ? Number(s.preco) / soma : 1 / a.servicos.length) * (Number(base.servicos.find(x => x.id === s.id)?.comissao) || 0) / 100, 0);
-    };
+    const comissao = calculoComissao(ctx.empresa, base.profs, base.servicos);
+    const total = lista => lista.reduce((t, a) => t + comissao(a), 0);
+    const media = lista => (lista.length ? total(lista) / lista.length : null);
+    const concluidos = ags.filter(a => a.status === 'concluido');
+    const antes = (d.antes || []).filter(a => !serv || a.servicos.some(s => s.id === serv));
     return {
-      ags,
+      ags, comissao,
+      ganho: total(concluidos), ganhoAntes: total(antes), media: media(concluidos), mediaAntes: media(antes),
+      ganhoPorDia: serie(de, ate, concluidos, comissao),
+      meus: concluidos.slice().sort((a, b) => (b.data + b.hora_inicio).localeCompare(a.data + a.hora_inicio)),
       porDia: serie(de, ate, validos),
       porSemana: [1, 2, 3, 4, 5, 6, 0].map(n => ({ r: DIAS_C[n], v: validos.filter(a => dt(a.data).getDay() === n).length })),
       porHora: Array.from({ length: h1 - h0 + 1 }, (_, i) => ({ r: `${String(h0 + i).padStart(2, '0')}h`, v: horas.filter(h => h === h0 + i).length })),
@@ -107,8 +115,12 @@ export function RelatorioOperacional({ ctx }) {
     };
   }, [d, base, prof, serv]);
 
-  const exportar = () => exportarCsv('relatorio-operacional', ['ID', 'Data', 'Hora', 'Status', 'Cliente', 'Profissional', 'Serviços', 'Valor'],
-    r.ags.map(a => [a.id, fData(a.data), h5(a.hora_inicio), STATUS[a.status], a.cliente?.nome, base.profs.find(p => p.id === a.profissional_id)?.nome, a.servicos.map(s => s.nome).join(', '), String(a.valor_total).replace('.', ',')]));
+  const exportar = () => (colab
+    ? exportarCsv('relatorio-operacional', ['ID', 'Data', 'Hora', 'Status', 'Cliente', 'Serviços', 'Sua comissão'],
+      r.ags.map(a => [a.id, fData(a.data), h5(a.hora_inicio), STATUS[a.status], a.cliente?.nome, a.servicos.map(s => s.nome).join(', '), a.status === 'concluido' ? r.comissao(a).toFixed(2).replace('.', ',') : '']))
+    : exportarCsv('relatorio-operacional', ['ID', 'Data', 'Hora', 'Status', 'Cliente', 'Profissional', 'Serviços', 'Valor'],
+      r.ags.map(a => [a.id, fData(a.data), h5(a.hora_inicio), STATUS[a.status], a.cliente?.nome, base.profs.find(p => p.id === a.profissional_id)?.nome, a.servicos.map(s => s.nome).join(', '), String(a.valor_total).replace('.', ',')])));
+  const MAX_LINHAS = 50;
 
   return html`
     <div class="pagina larga relatorio">
@@ -121,6 +133,9 @@ export function RelatorioOperacional({ ctx }) {
       <//>
       ${!r ? html`<p class="mudo">Carregando…</p>` : html`
         <div class="cartoes">
+          ${colab ? html`
+            <${Ind} rot="Sua comissão" atual=${r.ganho} anterior=${r.ganhoAntes} fmt=${brl} />
+            <${Ind} rot="Média por atendimento" atual=${r.media} anterior=${r.mediaAntes} fmt=${brl} />` : ''}
           <${Ind} rot="Agendamentos" atual=${d.atual.agendamentos} anterior=${d.ant.agendamentos} />
           <${Ind} rot="Concluídos" atual=${d.atual.concluidos} anterior=${d.ant.concluidos} />
           <${Ind} rot="Cancelados" atual=${d.atual.cancelados} anterior=${d.ant.cancelados} inverso />
@@ -128,24 +143,41 @@ export function RelatorioOperacional({ ctx }) {
           <${Ind} rot="Taxa de ocupação" atual=${d.atual.ocupacao} anterior=${d.ant.ocupacao} fmt=${pct} />
           <${Ind} rot="Taxa de cancelamento" atual=${d.atual.cancelamento} anterior=${d.ant.cancelamento} fmt=${pct} inverso />
           <${Ind} rot="Taxa de retorno" atual=${d.atual.retorno} anterior=${d.ant.retorno} fmt=${pct} />
-          <${Ind} rot="Agendamentos concluídos" atual=${d.atual.valor_concluidos} anterior=${d.ant.valor_concluidos} fmt=${brl} />
-          ${ctx.nivel >= 3 ? html`<${Ind} rot="Pagamentos recebidos" atual=${d.atual.recebido} anterior=${d.ant.recebido} fmt=${brl} />` : ''}
-          <${Ind} rot="Ticket médio" atual=${d.atual.ticket_medio} anterior=${d.ant.ticket_medio} fmt=${brl} />
+          ${colab ? '' : html`
+            <${Ind} rot="Agendamentos concluídos" atual=${d.atual.valor_concluidos} anterior=${d.ant.valor_concluidos} fmt=${brl} />
+            <${Ind} rot="Pagamentos recebidos" atual=${d.atual.recebido} anterior=${d.ant.recebido} fmt=${brl} />
+            <${Ind} rot="Ticket médio" atual=${d.atual.ticket_medio} anterior=${d.ant.ticket_medio} fmt=${brl} />`}
         </div>
+        ${colab ? html`
+          <p class="mudo peq nota-comissao">${regraComissao(ctx.empresa, base.profs[0] || ctx.prof)}</p>
+          <section class="bloco"><h2>Sua comissão por dia</h2><${Colunas} dados=${r.ganhoPorDia} fmt=${brl} /></section>` : ''}
         <section class="bloco"><h2>Agendamentos por dia</h2><${Colunas} dados=${r.porDia} /></section>
         <div class="duas">
           <section class="bloco"><h2>Por dia da semana</h2><${Colunas} dados=${r.porSemana} /></section>
           <section class="bloco"><h2>Por hora do dia</h2><${Colunas} dados=${r.porHora} /></section>
-          <section class="bloco"><h2>Por profissional</h2><${Barras} dados=${r.porProf} /></section>
-          <section class="bloco"><h2>Por serviço</h2><${Barras} dados=${r.porServ} /></section>
+          ${colab ? '' : html`<section class="bloco"><h2>Por profissional</h2><${Barras} dados=${r.porProf} /></section>
+          <section class="bloco"><h2>Por serviço</h2><${Barras} dados=${r.porServ} /></section>`}
         </div>
-        <section class="bloco"><h2>Profissionais</h2>
-          <div class="tabela-rolagem"><table>
-            <thead><tr><th>Profissional</th><th>Agendamentos concluídos</th><th>Receita total</th><th>Comissão</th></tr></thead>
-            <tbody>${r.equipe.map(p => html`<tr><td>${p.nome}</td><td>${p.n}</td><td>${brl(p.receita)}</td><td>${brl(p.com)} <span class="mudo">(${p.perc}%)</span></td></tr>`)}</tbody>
-          </table></div>
-          <p class="mudo peq">Comissão calculada ${ctx.empresa.config.modo_comissao === 'servico' ? 'por serviço' : 'por profissional'}, sobre agendamentos concluídos.</p>
-        </section>`}
+        ${colab ? html`
+          <section class="bloco"><h2>Por serviço</h2><${Barras} dados=${r.porServ} /></section>
+          <section class="bloco"><h2>Atendimentos concluídos</h2>
+            ${r.meus.length === 0 ? html`<p class="mudo">Nenhum atendimento concluído no período.</p>` : html`
+              <ul class="ganhos">
+                ${r.meus.slice(0, MAX_LINHAS).map(a => html`
+                  <li><span class="quando"><b>${a.data.slice(8)}/${a.data.slice(5, 7)}</b>${DIAS_C[dt(a.data).getDay()]} ${h5(a.hora_inicio)}</span>
+                    <span class="quem"><b>${a.cliente?.nome || 'Cliente'}</b><small class="mudo">${a.servicos.map(s => s.nome).join(', ')}</small></span>
+                    <b class="valor">${brl(r.comissao(a))}</b></li>`)}
+                <li class="total"><span class="quem">Sua comissão em ${r.meus.length} ${r.meus.length === 1 ? 'atendimento' : 'atendimentos'}</span><b class="valor">${brl(r.ganho)}</b></li>
+              </ul>
+              ${r.meus.length > MAX_LINHAS ? html`<p class="mudo peq">Aparecem os ${MAX_LINHAS} mais recentes. O total considera todos; use Exportar para ver a lista inteira.</p>` : ''}`}
+          </section>` : html`
+          <section class="bloco"><h2>Profissionais</h2>
+            <div class="tabela-rolagem"><table>
+              <thead><tr><th>Profissional</th><th>Agendamentos concluídos</th><th>Receita total</th><th>Comissão</th></tr></thead>
+              <tbody>${r.equipe.map(p => html`<tr><td>${p.nome}</td><td>${p.n}</td><td>${brl(p.receita)}</td><td>${brl(p.com)} <span class="mudo">(${p.perc}%)</span></td></tr>`)}</tbody>
+            </table></div>
+            <p class="mudo peq">Comissão calculada ${ctx.empresa.config.modo_comissao === 'servico' ? 'por serviço' : 'por profissional'}, sobre agendamentos concluídos.</p>
+          </section>`}`}
     </div>`;
 }
 

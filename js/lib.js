@@ -344,6 +344,30 @@ export function montarMensagem(texto, { ag = {}, cliente = {}, prof = {}, empres
 }
 export const abrirZap = (tel, texto) => window.open(`https://wa.me/55${digitos(tel)}?text=${encodeURIComponent(texto)}`, '_blank');
 
+/* ---------- comissão ---------- */
+// Quanto o profissional recebe por um agendamento. A regra é uma só: vale para o relatório
+// de quem administra e para o que a colaboradora vê no Início e no relatório dela.
+export function calculoComissao(empresa, profs, servicos) {
+  const doProf = new Map((profs || []).map(p => [p.id, Number(p.comissao) || 0]));
+  const doServico = new Map((servicos || []).map(s => [s.id, Number(s.comissao) || 0]));
+  const porServico = empresa?.config?.modo_comissao === 'servico';
+  return a => {
+    const total = Number(a.valor_total) || 0;
+    if (!porServico) return total * (doProf.get(a.profissional_id) || 0) / 100;
+    const ss = a.servicos || [];
+    const soma = ss.reduce((t, s) => t + (Number(s.preco) || 0), 0);
+    return ss.reduce((t, s) => t + total * (soma ? (Number(s.preco) || 0) / soma : 1 / ss.length) * (doServico.get(s.id) || 0) / 100, 0);
+  };
+}
+// Frase que explica à colaboradora de onde vem o valor que ela vê.
+export function regraComissao(empresa, prof) {
+  if (empresa?.config?.modo_comissao === 'servico') return 'Sua comissão é calculada pelo percentual de cada serviço, sobre os atendimentos concluídos.';
+  const pct = Number(prof?.comissao) || 0;
+  return pct
+    ? `Sua comissão é de ${String(pct).replace('.', ',')}% sobre os atendimentos concluídos.`
+    : 'Sua comissão ainda não foi definida no seu cadastro. Fale com quem administra a empresa.';
+}
+
 /* ---------- PIX (cobrança manual: código copia e cola) ---------- */
 export function valorPix(pix, total) {
   const t = Number(total) || 0;

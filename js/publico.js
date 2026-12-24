@@ -60,44 +60,51 @@ function Calendario({ servicos, adicionais, prof, ignorar, limiteDias, valor, on
     </div>`;
 }
 
-/* ---------- pagamento online (Mercado Pago) ---------- */
+/* ---------- pagamento do agendamento: PIX direto na conta da empresa, cartão pelo Mercado Pago, ou os dois ---------- */
 async function pagarOnline(agendamento, telefone) {
   const { data, error } = await db.functions.invoke('pagamentos', { body: { acao: 'criar', slug, telefone, agendamento,
     retorno: `${location.origin}${location.pathname}?e=${encodeURIComponent(slug)}` } });
   if (error || !data || data.erro) throw new Error((data && data.erro) || 'Não foi possível iniciar o pagamento. Tente de novo.');
   location.href = data.url;
 }
-function PagarBloco({ pix, ag, tel }) {
-  const [oc, setOc] = useState(false);
-  const valor = Math.max(0, valorPix(pix, ag.valor_total) - Number(ag.pago || 0));
-  if (!(valor > 0)) return '';
-  return html`
-    <div class="pix">
-      <h3>Pagamento</h3>
-      <p>${pix.tipo === 'fixo' || pix.tipo === 'percentual' ? 'Sinal para garantir o horário' : 'Valor do agendamento'}: <b>${brl(valor)}</b></p>
-      <button class="btn" disabled=${oc} onClick=${async () => { setOc(true); await tentar(() => pagarOnline(ag.id, tel)); setOc(false); }}>${oc ? 'Abrindo…' : 'Pagar com PIX ou cartão'}</button>
-      <p class="mudo peq">Você será levado ao Mercado Pago e volta para cá quando terminar.</p>
-      ${pix.instrucoes ? html`<p class="mudo">${pix.instrucoes}</p>` : ''}
-    </div>`;
-}
+// o que a empresa ligou em Configurações > Pagamentos (pix.modo: 'manual', 'mercadopago' ou 'ambos')
+const aceitaPix = x => !!(x.pix && x.pix.modo !== 'mercadopago' && x.pix.chave);
+const aceitaCartao = x => !!(x.pix && x.mp_ativo);
+const faltaPagar = (x, ag) => (x.pix ? Math.max(0, Math.round((valorPix(x.pix, ag.valor_total) - Number(ag.pago || 0)) * 100) / 100) : 0);
 
-/* ---------- pagamento via PIX: na confirmação e, depois, na Área do Cliente ---------- */
-function PixBloco({ pix, total, empresa, ag, nome }) {
-  const pago = Number(ag.pago || 0);
-  const valor = Math.max(0, Math.round((valorPix(pix, total) - pago) * 100) / 100);
-  const codigo = valor > 0 ? pixCopiaCola(pix, valor, empresa.nome, empresa.cidade) : '';
-  if (!codigo) return '';
+// Aparece na confirmação do agendamento e, depois, na Área do Cliente (depois = true).
+// Quando a empresa aceita as duas formas, o cliente escolhe entre PIX e cartão.
+function Pagamento({ x, ag, empresa, tel, nome, depois }) {
+  const pix = x.pix || {};
+  const [forma, setForma] = useState('pix');
+  const [oc, setOc] = useState(false);
+  const valor = faltaPagar(x, ag);
+  const codigo = aceitaPix(x) && valor > 0 ? pixCopiaCola(pix, valor, empresa.nome, empresa.cidade) : '';
+  const cartao = aceitaCartao(x);
+  if (!(valor > 0) || (!codigo && !cartao)) return '';
+  const duas = !!codigo && cartao;
+  const f = !cartao ? 'pix' : !codigo ? 'cartao' : forma;
+  const soCartao = pix.modo === 'ambos'; // com o PIX direto ligado, a página do Mercado Pago só oferece cartão
+  const abrir = async () => { setOc(true); await tentar(() => pagarOnline(ag.id, tel)); setOc(false); };
   const comprovante = () => window.open(`https://wa.me/55${digitos(empresa.telefone)}?text=${encodeURIComponent(
     `Olá! Segue o comprovante do PIX de ${brl(valor)} do meu agendamento de ${fData(ag.data)} às ${ag.hora_inicio}. Nome: ${nome}`)}`, '_blank');
   return html`
     <div class="pix">
-      <h3>Pagamento via PIX</h3>
-      <p>${pago > 0 ? 'Falta pagar' : pix.tipo === 'fixo' || pix.tipo === 'percentual' ? 'Sinal para garantir o horário' : 'Valor do agendamento'}: <b>${brl(valor)}</b></p>
-      <${QrPix} codigo=${codigo} />
-      <p class="mudo peq">No app do seu banco, entre em Pix e escolha “Pix copia e cola”. Se estiver em outro aparelho, use “Ler QR code”.</p>
-      ${pix.nome ? html`<p class="peq">Quem recebe: <b>${pix.nome}</b></p>` : ''}
+      ${depois ? '' : html`<h3>${duas || f === 'cartao' ? 'Pagamento' : 'Pagamento via PIX'}</h3>`}
+      <p>${Number(ag.pago) > 0 ? 'Falta pagar' : pix.tipo === 'fixo' || pix.tipo === 'percentual' ? 'Sinal para garantir o horário' : 'Valor do agendamento'}: <b>${brl(valor)}</b></p>
+      ${duas ? html`
+        <div class="abas formas" role="group" aria-label="Forma de pagamento">
+          ${[['pix', 'PIX'], ['cartao', 'Cartão']].map(([k, t]) => html`<button type="button" class=${f === k ? 'on' : ''} aria-pressed=${f === k} onClick=${() => setForma(k)}>${t}</button>`)}
+        </div>` : ''}
+      ${f === 'pix' ? html`
+        <${QrPix} codigo=${codigo} />
+        <p class="mudo peq">No app do seu banco, entre em Pix e escolha “Pix copia e cola”. Se estiver em outro aparelho, use “Ler QR code”.</p>
+        ${pix.nome ? html`<p class="peq">Quem recebe: <b>${pix.nome}</b></p>` : ''}` : html`
+        <button class="btn largo" disabled=${oc} onClick=${abrir}>${oc ? 'Abrindo…' : soCartao ? 'Pagar com cartão' : 'Pagar com PIX ou cartão'}</button>
+        <p class="mudo peq">Você será levado ao Mercado Pago e volta para cá quando terminar.</p>`}
       ${pix.instrucoes ? html`<p class="mudo">${pix.instrucoes}</p>` : ''}
-      ${pix.botao_comprovante !== false && empresa.telefone ? html`<button class="btn sec" onClick=${comprovante}>Enviar comprovante pelo WhatsApp</button>` : ''}
+      ${f === 'pix' && pix.botao_comprovante !== false && empresa.telefone ? html`<button class="btn sec" onClick=${comprovante}>Enviar comprovante pelo WhatsApp</button>` : ''}
+      ${f === 'pix' && depois ? html`<p class="mudo peq">Já pagou? O pagamento aparece aqui depois que ${empresa.nome} conferir.</p>` : ''}
     </div>`;
 }
 
@@ -275,8 +282,7 @@ function Fluxo({ d, x, inicial, onClose }) {
       ${etapa === 'ok' ? html`
         <p class="destaque ok-cor">✓ Agendamento confirmado!</p>
         ${resumo(feito)}
-        ${x.pix && x.pix.modo === 'mercadopago' ? (x.mp_ativo ? html`<${PagarBloco} pix=${x.pix} ag=${feito} tel=${tel} />` : '')
-          : x.pix ? html`<${PixBloco} pix=${x.pix} total=${feito.valor_total} empresa=${d.empresa} ag=${feito} nome=${cliente?.nome || nome} />` : ''}
+        ${x.pix ? html`<${Pagamento} x=${x} ag=${feito} empresa=${d.empresa} tel=${tel} nome=${cliente?.nome || nome} />` : ''}
         ${cfg.msg_final ? html`<p class="recado">${cfg.msg_final}</p>` : ''}
         ${cfg.msg_politica ? html`<h3>Política de cancelamento</h3><p class="mudo">${cfg.msg_politica}</p>` : ''}` : ''}
     <//>`;
@@ -324,8 +330,9 @@ function Conta({ d, x }) {
     </div>`;
 
   const futuro = a => a.status === 'agendado' && `${a.data}T${a.hora_inicio}` >= c.agora;
-  const pixManual = x.pix && (x.pix.modo || 'manual') === 'manual' && x.pix.chave;
-  const falta = a => valorPix(x.pix, a.valor_total) - Number(a.pago || 0);
+  // com PIX direto abre a janela de pagamento (com a escolha, se também houver cartão); só com Mercado Pago vai direto para lá
+  const comPix = aceitaPix(x), comCartao = aceitaCartao(x);
+  const abrirPagamento = a => (comPix ? setPagar(a) : tentar(() => pagarOnline(a.id, tel)));
   const lista = c.agendamentos.filter(a => (aba === 'proximos' ? futuro(a) : !futuro(a)));
   if (aba === 'proximos') lista.reverse();
   return html`
@@ -348,8 +355,7 @@ function Conta({ d, x }) {
             <small class="mudo">${a.hora_inicio} · ${a.profissional}</small></div>
           <div class="acoes">
             <button class="btn link peq" onClick=${() => setVer(a)}>Ver detalhes ›</button>
-            ${futuro(a) && x.mp_ativo && falta(a) > 0 ? html`<button class="btn peq" onClick=${() => tentar(() => pagarOnline(a.id, tel))}>Pagar</button>` : ''}
-            ${futuro(a) && pixManual && falta(a) > 0 ? html`<button class="btn peq" onClick=${() => setPagar(a)}>Pagar com PIX</button>` : ''}
+            ${futuro(a) && (comPix || comCartao) && faltaPagar(x, a) > 0 ? html`<button class="btn peq" onClick=${() => abrirPagamento(a)}>${comCartao ? 'Pagar' : 'Pagar com PIX'}</button>` : ''}
             ${futuro(a) ? html`<button class="btn link peq" onClick=${() => { setQuando(null); setRem(a); }}>Remarcar</button>
               <button class="btn link peq perigo" onClick=${() => cancelar(a)}>Cancelar</button>` : ''}
           </div>
@@ -368,10 +374,9 @@ function Conta({ d, x }) {
         ${d.empresa.config.msg_politica ? html`<h3>Política de cancelamento</h3><p class="mudo">${d.empresa.config.msg_politica}</p>` : ''}
       <//>` : ''}
     ${pagar ? html`
-      <${Modal} titulo="Pagar com PIX" onClose=${() => setPagar(null)} largura=${440}>
+      <${Modal} titulo=${comCartao ? 'Pagamento' : 'Pagar com PIX'} onClose=${() => setPagar(null)} largura=${440}>
         <p class="mudo">${pagar.servicos.map(s => s.nome).join(', ')} · ${fData(pagar.data)} às ${pagar.hora_inicio}</p>
-        <${PixBloco} pix=${x.pix} total=${pagar.valor_total} empresa=${d.empresa} ag=${pagar} nome=${c.cliente.nome} />
-        <p class="mudo peq">Já pagou? O pagamento aparece aqui depois que ${d.empresa.nome} conferir.</p>
+        <${Pagamento} x=${x} ag=${pagar} empresa=${d.empresa} tel=${tel} nome=${c.cliente.nome} depois=${true} />
       <//>` : ''}
     ${rem ? html`
       <${Modal} titulo="Selecione um dia e horário para remarcar" onClose=${() => setRem(null)} largura=${520}

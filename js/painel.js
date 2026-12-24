@@ -1,6 +1,6 @@
 // Estrutura do painel: entrada, criação da empresa, menu, início e minha conta.
 import { html, render, useState, useEffect, useRef, db, q, tentar, toast, copiar, useForm, Campo, APP_NOME, linkPublico, aplicarTema, SeletorRamo, SeletorCor, COR_POR_RAMO,
-  brl, fone, fData, hoje, addDias, h5, DIAS_C, dt, NIVEIS, seloStatus } from './lib.js';
+  brl, fone, fData, hoje, addDias, h5, DIAS_C, dt, NIVEIS, seloStatus, calculoComissao, regraComissao } from './lib.js';
 import { Clientes, Categorias, Servicos, Adicionais, Profissionais } from './cadastros.js';
 import { Agenda, Agendamentos, AgModal } from './agenda.js';
 import { Configuracoes, PaginaAgendamento, Financeiro, Logs } from './gestao.js';
@@ -151,19 +151,39 @@ function Var({ atual, anterior }) {
   const d = anterior ? Math.round(((atual - anterior) / Math.abs(anterior)) * 100) : atual ? 100 : 0;
   return html`<small class=${d > 0 ? 'sobe' : d < 0 ? 'desce' : 'mudo'}>${d > 0 ? '+' : ''}${d}% <span class="mudo">vs. 7 dias anteriores</span></small>`;
 }
+// Quem não administra vê, em reais, só a própria comissão: nunca o valor cheio dos atendimentos.
+async function ganhosDaColaboradora(ctx, h) {
+  const porServico = ctx.empresa.config?.modo_comissao === 'servico';
+  const [concluidos, eu, servicos] = await Promise.all([
+    q(db.from('agendamentos').select('data,valor_total,servicos,profissional_id').eq('profissional_id', ctx.prof.id).eq('status', 'concluido')
+      .gte('data', addDias(h, -13)).lte('data', h).limit(5000)),
+    q(db.from('profissionais').select('id,comissao').eq('id', ctx.prof.id)),
+    porServico ? q(db.from('servicos').select('id,comissao')) : [],
+  ]);
+  const prof = eu[0] || ctx.prof;
+  const comissao = calculoComissao(ctx.empresa, [prof], servicos);
+  const periodo = (de, ate) => {
+    const lista = concluidos.filter(a => a.data >= de && a.data <= ate);
+    const total = lista.reduce((t, a) => t + comissao(a), 0);
+    return { comissao: total, comissao_media: lista.length ? total / lista.length : null };
+  };
+  return { atual: periodo(addDias(h, -6), h), ant: periodo(addDias(h, -13), addDias(h, -7)), regra: regraComissao(ctx.empresa, prof) };
+}
 function Inicio({ ctx }) {
   const [d, setD] = useState(null);
+  const colab = ctx.nivel < 3;
   const carregar = () => tentar(async () => {
     const h = hoje();
-    const [prox, atual, ant, nServ, nAg] = await Promise.all([
+    const [prox, atual, ant, nServ, nAg, ganhos] = await Promise.all([
       q(db.from('agendamentos').select('id,data,hora_inicio,servicos,status,cliente:clientes(nome),profissional:profissionais(nome)')
         .eq('status', 'agendado').gte('data', h).order('data').order('hora_inicio').limit(6)),
       q(db.rpc('estatisticas', { p_inicio: addDias(h, -6), p_fim: h })),
       q(db.rpc('estatisticas', { p_inicio: addDias(h, -13), p_fim: addDias(h, -7) })),
       q(db.from('servicos').select('id', { count: 'exact', head: true }).then(r => ({ data: r.count, error: r.error }))),
       q(db.from('agendamentos').select('id', { count: 'exact', head: true }).then(r => ({ data: r.count, error: r.error }))),
+      colab ? ganhosDaColaboradora(ctx, h) : null,
     ]);
-    setD({ prox, atual, ant, nServ, nAg });
+    setD(ganhos ? { prox, atual: { ...atual, ...ganhos.atual }, ant: { ...ant, ...ganhos.ant }, nServ, nAg, regra: ganhos.regra } : { prox, atual, ant, nServ, nAg });
   });
   useEffect(() => { carregar(); const f = () => carregar(); window.addEventListener('ag-mudou', f); return () => window.removeEventListener('ag-mudou', f); }, []);
   const e = ctx.empresa;
@@ -217,10 +237,12 @@ function Inicio({ ctx }) {
         <section class="bloco">
           <h2>Estatísticas <small class="mudo">últimos 7 dias</small></h2>
           <div class="cartoes">
+            ${colab ? html`${m('comissao', 'Sua comissão', brl)}${m('comissao_media', 'Média por atendimento', brl)}` : ''}
             ${m('agendamentos', 'Agendamentos')}${m('concluidos', 'Concluídos')}${m('cancelados', 'Cancelados')}${m('ausentes', 'Ausentes')}
             ${m('ocupacao', 'Taxa de ocupação', x => x + '%')}${m('cancelamento', 'Taxa de cancelamento', x => x + '%')}${m('retorno', 'Taxa de retorno', x => x + '%')}
-            ${m('valor_concluidos', 'Agendamentos concluídos', brl)}${ctx.nivel >= 3 ? m('recebido', 'Pagamentos recebidos', brl) : ''}${m('ticket_medio', 'Ticket médio', brl)}
+            ${colab ? '' : html`${m('valor_concluidos', 'Agendamentos concluídos', brl)}${m('recebido', 'Pagamentos recebidos', brl)}${m('ticket_medio', 'Ticket médio', brl)}`}
           </div>
+          ${colab ? html`<p class="mudo peq nota-comissao">${d.regra} Para ver outro período, abra o <a href="#/relatorio-operacional">Relatório operacional</a>.</p>` : ''}
         </section>`}
     </div>`;
 }
