@@ -1,6 +1,6 @@
 // Gestão: configurações da empresa, financeiro e registro de atividades.
 import { html, useState, useEffect, db, q, tentar, toast, copiar, useForm, Campo, Chk, Modal, Imagem, Horarios, horariosValidos, Lista, Selo,
-  brl, fData, hoje, addDias, addMeses, linkPublico, FORMAS, MSG_TIPOS, MSG_PADRAO, VARIAVEIS, TIPOS_CAMPO, SeletorRamo, SeletorCor, tipoChavePix, erroChavePix } from './lib.js';
+  brl, fData, hoje, addDias, addMeses, linkPublico, FORMAS, MSG_TIPOS, MSG_PADRAO, VARIAVEIS, TIPOS_CAMPO, SeletorRamo, SeletorCor, tipoChavePix, erroChavePix, chavePixNormalizada, pixCopiaCola, QrPix } from './lib.js';
 
 /* ================= configurações ================= */
 const op = pares => pares.map(([v, t]) => html`<option value=${v}>${t}</option>`);
@@ -11,7 +11,7 @@ const CANCEL = [[60, '1 hora antes'], [120, '2 horas antes'], [180, '3 horas ant
 const INTERVALO = [[5, '5 minutos'], [10, '10 minutos'], [15, '15 minutos'], [20, '20 minutos'], [30, '30 minutos'], [45, '45 minutos'], [60, '1 hora'], [90, '1 hora e 30 minutos'], [120, '2 horas']];
 const UFS = 'AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ');
 const ABAS = [['regras', 'Regras de agendamento'], ['empresa', 'Dados da empresa'], ['horarios', 'Horários de funcionamento'], ['datas', 'Datas bloqueadas'],
-  ['mensagens', 'Mensagens'], ['pagamentos', 'Pagamentos PIX'], ['campos', 'Campos personalizados']];
+  ['mensagens', 'Mensagens'], ['pagamentos', 'Pagamentos (PIX e cartão)'], ['campos', 'Campos personalizados']];
 
 export const PaginaAgendamento = ({ ctx }) => html`<${Configuracoes} ctx=${ctx} so="pagina" />`;
 
@@ -19,6 +19,8 @@ export function Configuracoes({ ctx, so }) {
   const [aba, setAba] = useState(so || 'regras');
   const f = useForm(structuredClone(ctx.empresa));
   const [sujo, setSujo] = useState(false);
+  const [teste, setTeste] = useState(false); // janela de teste da chave PIX
+  const [mpOk, setMpOk] = useState(null); // o Mercado Pago desta empresa está conectado?
   const v = f.v, c = v.config;
   // atualizações sempre a partir do estado mais recente, para duas mudanças seguidas não se sobrescreverem
   const set = (k, x) => { f.setV(o => ({ ...o, [k]: x })); setSujo(true); };
@@ -37,8 +39,12 @@ export function Configuracoes({ ctx, so }) {
     const { id, criado_em, ...dados } = v;
     if (manual) dados.config = { ...dados.config, pix: { ...pix, chave: String(pix.chave).trim(), tipo_chave: tipoChavePix(pix.chave, pix.tipo_chave) } };
     Object.keys(dados).forEach(k => { if (dados[k] === '') dados[k] = null; });
-    if (await tentar(() => q(db.from('empresas').update(dados).eq('id', id)), 'Configurações salvas.')) { setSujo(false); ctx.recarregar(); }
+    if (await tentar(() => q(db.from('empresas').update(dados).eq('id', id)), 'Configurações salvas.')) {
+      setSujo(false); ctx.recarregar();
+      if (pix.ativo && pix.modo === 'mercadopago' && mpOk === false) toast('Falta conectar o Mercado Pago: enquanto isso, o cliente não vê a opção de pagar.', 'aviso');
+    }
   };
+  const testarChave = () => { const e = erroChavePix(pix.chave, pix.tipo_chave); if (e) return toast(e, 'erro'); setTeste(true); };
   const link = linkPublico(v.slug);
   const secoes = c.secoes || {};
   const msg = c.mensagem_pagina || {};
@@ -147,7 +153,7 @@ export function Configuracoes({ ctx, so }) {
             <div class="grade2">
               <${Campo} label="Como receber">
                 <select value=${pix.modo || 'manual'} onChange=${e => setPix({ modo: e.target.value })}>
-                  ${op([['manual', 'PIX manual (sua chave, você confere)'], ['mercadopago', 'Mercado Pago (PIX e cartão, baixa automática)']])}
+                  ${op([['manual', 'PIX direto na sua conta'], ['mercadopago', 'Mercado Pago (cartão e PIX)']])}
                 </select>
               <//>
               <${Campo} label="Quanto cobrar">
@@ -157,8 +163,8 @@ export function Configuracoes({ ctx, so }) {
               ${pix.tipo === 'percentual' ? html`<${Campo} label="Percentual do agendamento (%)" req><input type="number" min="1" max="100" value=${pix.percentual ?? ''} onInput=${e => setPix({ percentual: e.target.value })} /><//>` : ''}
             </div>
             ${(pix.modo || 'manual') === 'manual' ? html`
-              <h3>PIX manual</h3>
-              <p class="mudo peq">O cliente vê o QR code e o código copia e cola da sua chave. O dinheiro cai direto na sua conta; você confere e registra o pagamento no agendamento.</p>
+              <h3>PIX direto na sua conta</h3>
+              <p class="mudo peq">O cliente vê o QR code e o código copia e cola da chave desta empresa. O dinheiro cai direto na conta do banco dona da chave, sem taxa; você confere no banco e registra o pagamento no agendamento.</p>
               <div class="grade2">
                 <${Campo} label="Tipo da chave">
                   <select value=${tipoChavePix(pix.chave, pix.tipo_chave)} onChange=${e => setPix({ tipo_chave: e.target.value })}>${op([['cpf', 'CPF'], ['cnpj', 'CNPJ'], ['email', 'E-mail'], ['telefone', 'Telefone'], ['aleatoria', 'Aleatória']])}</select>
@@ -167,8 +173,11 @@ export function Configuracoes({ ctx, so }) {
                 <${Campo} label="Nome do recebedor" dica="Como aparece no banco. Até 25 letras, sem acentos."><input value=${pix.nome || ''} onInput=${e => setPix({ nome: e.target.value })} placeholder=${v.nome} /><//>
                 <${Campo} label="Cidade do recebedor"><input value=${pix.cidade || ''} onInput=${e => setPix({ cidade: e.target.value })} placeholder=${v.cidade || ''} /><//>
               </div>
-              <${Chk} label="Mostrar botão “Enviar comprovante pelo WhatsApp”" checked=${pix.botao_comprovante !== false} onChange=${e => setPix({ botao_comprovante: e.target.checked })} />` : html`
-              <${MercadoPago} />`}
+              <${Chk} label="Mostrar botão “Enviar comprovante pelo WhatsApp”" checked=${pix.botao_comprovante !== false} onChange=${e => setPix({ botao_comprovante: e.target.checked })} />
+              <div class="linha"><button type="button" class="btn sec" onClick=${testarChave}>Testar esta chave</button>
+                <span class="mudo peq">Abre o QR code de R$ 1,00 para você conferir no app do banco antes de usar com clientes.</span></div>
+              ${teste ? html`<${TestePix} pix=${pix} empresa=${v} onClose=${() => setTeste(false)} />` : ''}` : html`
+              <${MercadoPago} link=${link} onEstado=${setMpOk} />`}
             <${Campo} label="Instruções" dica="Texto mostrado ao cliente junto do pagamento.">
               <textarea rows="2" value=${pix.instrucoes || ''} onInput=${e => setPix({ instrucoes: e.target.value })}></textarea>
             <//>` : ''}
@@ -310,27 +319,101 @@ function DatasBloqueadas({ ctx }) {
     </section>`;
 }
 
-function MercadoPago() {
-  const [st, setSt] = useState(null);
-  const [tok, setTok] = useState('');
-  const carregar = () => tentar(async () => setSt(await q(db.rpc('mp_conectado'))));
-  useEffect(() => { carregar(); }, []);
-  const salvar = async valor => {
-    if (valor === '' && !confirm('Desconectar o Mercado Pago? Os clientes deixam de conseguir pagar online.')) return;
-    if (await tentar(() => q(db.rpc('mp_salvar_token', { p_token: valor })), valor ? 'Mercado Pago conectado.' : 'Mercado Pago desconectado.')) { setTok(''); carregar(); }
-  };
+const TIPOS_CHAVE = { cpf: 'CPF', cnpj: 'CNPJ', email: 'E-mail', telefone: 'Telefone', aleatoria: 'Chave aleatória' };
+// Mostra o mesmo QR code que o cliente recebe, com R$ 1,00, para o dono conferir a chave no app do banco.
+function TestePix({ pix, empresa, onClose }) {
   return html`
-    <h3>Mercado Pago</h3>
-    <p class="mudo peq">O cliente paga por PIX ou cartão na página do Mercado Pago e o agendamento recebe a baixa sozinho. O dinheiro vai para a sua conta do Mercado Pago, que cobra a taxa dele por pagamento.</p>
-    <p>${st == null ? html`<span class="mudo">Verificando…</span>` : st.conectado
-      ? html`<span class="selo ok">Conectado${st.teste ? ' (credencial de teste)' : ''}</span> <button type="button" class="btn link peq perigo" onClick=${() => salvar('')}>Desconectar</button>`
-      : html`<span class="selo parcial">Não conectado</span>`}</p>
-    <${Campo} label=${st && st.conectado ? 'Trocar a credencial (Access Token)' : 'Credencial (Access Token)'}
-      dica="No Mercado Pago: Seu negócio → Configurações → Gestão e administração → Credenciais → Credenciais de produção → Access Token. Ela fica guardada no servidor e não aparece mais nesta tela.">
+    <${Modal} titulo="Testar a chave PIX" onClose=${onClose} largura=${460}>
+      <div class="teste-pix">
+        <p>É este o QR code que o seu cliente recebe, aqui com o valor de <b>R$ 1,00</b>.</p>
+        <${QrPix} codigo=${pixCopiaCola(pix, 1, empresa.nome, empresa.cidade)} />
+        <dl class="resumo">
+          <div><dt>Tipo da chave</dt><dd>${TIPOS_CHAVE[tipoChavePix(pix.chave, pix.tipo_chave)]}</dd></div>
+          <div><dt>Chave enviada ao banco</dt><dd>${chavePixNormalizada(pix.chave, pix.tipo_chave)}</dd></div>
+        </dl>
+        <ol class="lista-passos">
+          <li>Abra o app de um banco que <b>não</b> seja o da conta dona desta chave. O banco não deixa pagar para a própria conta.</li>
+          <li>Entre em Pix e leia o QR code, ou cole o código copiado.</li>
+          <li>Confira o nome que o banco mostrar. Se for o seu, está tudo certo e nem precisa concluir o pagamento.</li>
+        </ol>
+        <p class="recado aviso">O banco disse que a chave não existe ou que o QR code é inválido? Então essa chave não está cadastrada no Pix. No app do banco que vai receber, entre em Pix, abra “Minhas chaves”, copie a chave como aparece lá e escolha aqui o mesmo tipo.</p>
+      </div>
+    <//>`;
+}
+
+// Cada empresa conecta a própria conta do Mercado Pago: a credencial fica guardada no servidor, separada por empresa.
+function MercadoPago({ link, onEstado }) {
+  const [st, setSt] = useState(null); // o que está guardado aqui: { conectado, teste }
+  const [conta, setConta] = useState(null); // o que o Mercado Pago respondeu sobre a credencial
+  const [tok, setTok] = useState('');
+  const [oc, setOc] = useState(false);
+  const conferir = async () => {
+    setConta(null);
+    const { data, error } = await db.functions.invoke('pagamentos', { body: { acao: 'conta' } });
+    const r = error || !data || data.erro ? { falhou: true } : data;
+    setConta(r);
+    return r;
+  };
+  const carregar = async jaConferida => {
+    const s = await tentar(() => q(db.rpc('mp_conectado')));
+    if (!s || s === true) return;
+    setSt(s);
+    if (onEstado) onEstado(!!s.conectado);
+    if (!s.conectado) setConta(null); else if (!jaConferida) conferir();
+  };
+  useEffect(() => { carregar(); }, []);
+  const desconectar = async () => {
+    if (!confirm('Desconectar o Mercado Pago? Os clientes deixam de conseguir pagar com cartão pelo link.')) return;
+    if (await tentar(() => q(db.rpc('mp_salvar_token', { p_token: '' })), 'Mercado Pago desconectado.')) carregar();
+  };
+  const conectar = async () => {
+    const t = tok.trim();
+    if (/^(APP_USR|TEST)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t)) return toast('Essa é a Public Key. Copie o Access Token, que fica logo abaixo dela e é mais comprido.', 'erro');
+    setOc(true);
+    if (await tentar(() => q(db.rpc('mp_salvar_token', { p_token: t })))) {
+      setTok('');
+      const r = await conferir();
+      if (r.recusada) { // credencial errada não fica guardada: o cliente veria o botão de pagar e daria erro
+        await tentar(() => q(db.rpc('mp_salvar_token', { p_token: '' })));
+        toast('O Mercado Pago não aceitou essa credencial. Copie o Access Token de produção inteiro e tente de novo.', 'erro');
+        await carregar();
+      } else {
+        toast(r.falhou ? 'Credencial guardada, mas não deu para conferir com o Mercado Pago agora. Toque em “Conferir conexão” daqui a pouco.'
+          : `Mercado Pago conectado${r.nome ? ` à conta de ${r.nome}` : ''}.`, r.falhou ? 'aviso' : 'ok');
+        await carregar(true);
+      }
+    }
+    setOc(false);
+  };
+  const ligado = !!(st && st.conectado), ct = ligado ? conta : null;
+  return html`
+    <h3>Cartão e PIX pelo Mercado Pago</h3>
+    <p class="mudo peq">O cliente paga com cartão de crédito (em até 12 vezes) ou PIX na página do Mercado Pago, e o agendamento recebe a baixa sozinho. O dinheiro vai para a conta do Mercado Pago desta empresa, que cobra a taxa dele por venda. Cada empresa conecta a própria conta: nada se mistura com as outras.</p>
+    <div class="mp-conta">
+      ${st == null ? html`<span class="mudo">Verificando…</span>` : !ligado ? html`<span class="selo parcial">Não conectado</span>`
+        : ct && ct.recusada ? html`<span class="selo nao">Credencial recusada pelo Mercado Pago</span>`
+        : html`<span class="selo ok">Conectado${st.teste ? ' (credencial de teste)' : ''}</span>`}
+      ${ct && ct.nome ? html`<span>Conta: <b>${ct.nome}</b></span>` : ''}
+      ${ct && ct.cartao != null ? html`<span class="selo ${ct.cartao ? 'ok' : 'parcial'}">Cartão ${ct.cartao ? 'liberado' : 'indisponível'}</span>` : ''}
+      ${ct && ct.pix != null ? html`<span class="selo ${ct.pix ? 'ok' : 'parcial'}">PIX ${ct.pix ? 'liberado' : 'sem chave no Mercado Pago'}</span>` : ''}
+      ${ligado ? html`<button type="button" class="btn link peq" disabled=${conta == null} onClick=${conferir}>${conta == null ? 'Conferindo…' : 'Conferir conexão'}</button>
+        <button type="button" class="btn link peq perigo" onClick=${desconectar}>Desconectar</button>` : ''}
+    </div>
+    ${ct && ct.recusada ? html`<p class="recado urgente">Enquanto a credencial estiver recusada, os clientes não conseguem pagar. Cole de novo o Access Token de produção.</p>` : ''}
+    ${ct && ct.falhou ? html`<p class="mudo peq">Não deu para conferir com o Mercado Pago agora. Toque em “Conferir conexão” daqui a pouco.</p>` : ''}
+    ${ct && ct.pix === false ? html`<p class="mudo peq">Para o cliente também poder pagar por PIX nessa página, cadastre uma chave PIX dentro da conta do Mercado Pago.</p>` : ''}
+    ${st != null && !ligado ? html`
+      <ol class="lista-passos">
+        <li>Abra o <a href="https://www.mercadopago.com.br/developers/panel/app" target="_blank" rel="noopener">painel de integrações do Mercado Pago</a> com a conta da empresa. Ela precisa ser uma conta Negócio, no CPF ou no CNPJ.</li>
+        <li>Crie uma aplicação (o nome pode ser “Agendamentos”) e escolha pagamentos online com Checkout Pro.</li>
+        <li>Dentro dela, abra “Credenciais de produção”. Se pedir para ativar, informe o ramo e, no campo do site, o seu link de agendamento: <b>${link}</b></li>
+        <li>Copie o Access Token (começa com APP_USR-), cole aqui embaixo e toque em Conectar.</li>
+      </ol>` : ''}
+    <${Campo} label=${ligado ? 'Trocar a credencial (Access Token)' : 'Access Token'} dica="Fica guardado no servidor, só para esta empresa, e não aparece mais nesta tela.">
       <div class="linha"><input type="password" autocomplete="off" value=${tok} onInput=${e => setTok(e.target.value)} placeholder="APP_USR-…" />
-        <button type="button" class="btn sec" disabled=${!tok.trim()} onClick=${() => salvar(tok)}>Conectar</button></div>
+        <button type="button" class="btn sec" disabled=${!tok.trim() || oc} onClick=${conectar}>${oc ? 'Conferindo…' : 'Conectar'}</button></div>
     <//>
-    <p class="mudo peq">Depois de conectar, clique em “Salvar configurações” para a opção valer no link.</p>`;
+    <p class="mudo peq">Depois de conectar, toque em “Salvar configurações” para a opção valer no link.</p>`;
 }
 
 function CamposPersonalizados({ ctx }) {

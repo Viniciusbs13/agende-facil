@@ -108,8 +108,19 @@ export function toast(msg, tipo = 'ok') {
   setTimeout(() => el.remove(), tipo === 'erro' ? 6000 : 3200);
 }
 export async function copiar(texto, msg = 'Copiado!') {
-  try { await navigator.clipboard.writeText(texto); toast(msg); }
-  catch { window.prompt('Copie o texto abaixo:', texto); }
+  try { await navigator.clipboard.writeText(texto); return toast(msg); } catch { /* navegador sem essa permissão: tenta o modo antigo */ }
+  // modo antigo: funciona nos navegadores de dentro do Instagram, WhatsApp e Facebook
+  try {
+    const t = document.createElement('textarea');
+    t.value = texto; t.readOnly = true;
+    t.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;font-size:16px';
+    document.body.appendChild(t);
+    t.focus(); t.select(); t.setSelectionRange(0, texto.length);
+    const ok = document.execCommand('copy');
+    t.remove();
+    if (ok) return toast(msg);
+  } catch { /* segue para o aviso abaixo */ }
+  window.prompt('Copie o texto abaixo:', texto);
 }
 
 /* ---------- formulários ---------- */
@@ -341,7 +352,7 @@ export function valorPix(pix, total) {
   if (pix.tipo === 'percentual') return Math.round(t * (Number(pix.percentual) || 0)) / 100;
   return t;
 }
-const limpo = (t, n) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9 ]/g, '').trim().slice(0, n);
+const limpo = (t, n) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9 ]/g, '').trim().slice(0, n).trim();
 const tlv = (id, v) => id + String(v.length).padStart(2, '0') + v;
 function crc16(s) {
   let c = 0xffff;
@@ -359,7 +370,9 @@ export function tipoChavePix(chave, tipo) {
   if (k.includes('@')) return 'email';
   if (UUID.test(k)) return 'aleatoria';
   if (d.length === 14) return 'cnpj';
-  if (d.length === 11) return cpfValido(d) ? 'cpf' : 'telefone';
+  if (/^\d{3}\.\d{3}\.\d{3}-\d{2}$/.test(k)) return 'cpf'; // escrito com os pontos e o traço do CPF
+  if (/^(\+|\(|\d{2}[\s-]\d)|\d{4,5}-\d{4}$/.test(k) && d.length >= 10 && d.length <= 13) return 'telefone'; // escrito como telefone: (19) 99999-9999, 19 999999999, +55…
+  if (d.length === 11) return cpfValido(d) || d[2] !== '9' ? 'cpf' : 'telefone'; // celular sempre tem 9 depois do DDD
   if (d.length === 10 || d.length === 12 || d.length === 13) return 'telefone';
   return 'cpf';
 }
@@ -368,23 +381,59 @@ export function erroChavePix(chave, tipo) {
   const k = String(chave || '').trim(), d = digitos(k), t = tipoChavePix(k, tipo);
   if (!k) return 'Informe a chave PIX.';
   if (t === 'cpf') return cpfValido(d) ? '' : d.length === 11 && d[2] === '9' ? 'Essa chave parece um celular. Troque o tipo da chave para "Telefone".' : 'O CPF da chave PIX não é válido. Confira os números ou o tipo da chave.';
-  if (t === 'cnpj') return d.length === 14 ? '' : 'O CNPJ da chave PIX deve ter 14 números.';
+  if (t === 'cnpj') return /^[0-9A-Z]{12}\d{2}$/.test(chavePixNormalizada(k, t)) ? '' : 'O CNPJ da chave PIX deve ter 14 caracteres.';
   if (t === 'telefone') return /^(55)?\d{10,11}$/.test(d) ? '' : 'O telefone da chave PIX deve ter DDD e número, por exemplo (19) 99999-9999.';
-  if (t === 'email') return /^\S+@\S+\.\S+$/.test(k) ? '' : 'O e-mail da chave PIX não parece válido.';
+  if (t === 'email') return /^[\x21-\x7e]+@[\x21-\x7e]+\.[\x21-\x7e]+$/.test(k) ? '' : 'O e-mail da chave PIX não parece válido.';
   return UUID.test(k) ? '' : 'A chave aleatória tem 32 letras e números, no formato que o banco mostra. Copie e cole do aplicativo do banco.';
 }
-export function pixCopiaCola(pix, valor, nomePadrao) {
-  let chave = String(pix.chave || '').trim();
-  if (!chave) return '';
-  pix = { ...pix, tipo_chave: tipoChavePix(chave, pix.tipo_chave) };
-  if (pix.tipo_chave === 'telefone') chave = '+55' + digitos(chave).replace(/^55(?=\d{10,11}$)/, '');
-  else if (pix.tipo_chave === 'cpf' || pix.tipo_chave === 'cnpj') chave = digitos(chave);
-  else if (pix.tipo_chave === 'email') chave = chave.toLowerCase();
-  else chave = chave.replace(/\s/g, '').toLowerCase();
+// A chave do jeito que o banco espera receber: é exatamente o que vai dentro do QR code.
+export function chavePixNormalizada(chave, tipo) {
+  const k = String(chave || '').trim();
+  if (!k) return '';
+  const t = tipoChavePix(k, tipo);
+  if (t === 'telefone') return '+55' + digitos(k).replace(/^55(?=\d{10,11}$)/, '');
+  if (t === 'cpf') return digitos(k);
+  if (t === 'cnpj') return k.replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+  if (t === 'aleatoria') { // o banco só aceita a chave aleatória com os quatro hifens
+    const h = k.replace(/[^0-9a-f]/gi, '').toLowerCase();
+    if (h.length === 32) return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+  return k.replace(/\s/g, '').toLowerCase();
+}
+// Monta o código "PIX copia e cola" (padrão do Banco Central) para a chave e o valor informados.
+export function pixCopiaCola(pix, valor, nomePadrao, cidadePadrao) {
+  const chave = chavePixNormalizada(pix.chave, pix.tipo_chave);
+  if (!chave || /[^\x21-\x7e]/.test(chave) || !(Number(valor) > 0)) return '';
   const corpo = tlv('00', '01') + tlv('26', tlv('00', 'br.gov.bcb.pix') + tlv('01', chave)) + tlv('52', '0000') + tlv('53', '986')
-    + tlv('54', Number(valor).toFixed(2)) + tlv('58', 'BR') + tlv('59', limpo(pix.nome || nomePadrao, 25) || 'RECEBEDOR') + tlv('60', limpo(pix.cidade, 15) || 'BRASIL')
+    + tlv('54', Number(valor).toFixed(2)) + tlv('58', 'BR') + tlv('59', limpo(pix.nome || nomePadrao, 25) || 'RECEBEDOR') + tlv('60', limpo(pix.cidade || cidadePadrao, 15) || 'BRASIL')
     + tlv('62', tlv('05', '***')) + '6304';
   return corpo + crc16(corpo);
+}
+
+/* QR code do PIX com o botão de copiar: usado no link do cliente e no painel. */
+let qrLib; // a biblioteca que desenha o QR code só é carregada quando alguém precisa dela
+export async function qrImagem(texto) {
+  qrLib = qrLib || import('https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm').catch(e => { qrLib = null; throw e; });
+  const m = await qrLib;
+  // margem de 4 quadradinhos em branco: é o mínimo que os leitores dos bancos pedem para reconhecer o código
+  return (m.default || m).toDataURL(texto, { margin: 4, width: 512, errorCorrectionLevel: 'M' });
+}
+export function QrPix({ codigo }) {
+  const [qr, setQr] = useState('');
+  useEffect(() => {
+    let vivo = true;
+    setQr('');
+    if (codigo) qrImagem(codigo).then(u => vivo && setQr(u), () => vivo && setQr('erro'));
+    return () => { vivo = false; };
+  }, [codigo]);
+  if (!codigo) return '';
+  return html`
+    <div class="qr-pix">
+      ${qr === 'erro' ? html`<p class="mudo peq">Não deu para desenhar o QR code agora. O código abaixo funciona do mesmo jeito.</p>`
+        : html`<div class="qr-quadro">${qr ? html`<img src=${qr} alt="QR code para pagamento via PIX" width="240" height="240" />` : html`<span class="mudo peq">Gerando o QR code…</span>`}</div>`}
+      <button type="button" class="btn largo" onClick=${() => copiar(codigo, 'Código PIX copiado! Agora cole no app do seu banco.')}>Copiar código PIX</button>
+      <div class="codigo-pix" aria-label="Código PIX copia e cola">${codigo}</div>
+    </div>`;
 }
 
 /* ---------- ramo e cor da empresa ---------- */

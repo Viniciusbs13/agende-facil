@@ -1,5 +1,5 @@
 // Página pública de agendamento (link enviado aos clientes) e Área do Cliente.
-import { html, render, useState, useEffect, db, q, tentar, toast, copiar, Modal, Campo, APP_NOME, CamposExtras, camposFaltando, valorPix, pixCopiaCola, aplicarTema,
+import { html, render, useState, useEffect, db, q, tentar, toast, Modal, Campo, APP_NOME, CamposExtras, camposFaltando, valorPix, pixCopiaCola, QrPix, aplicarTema,
   brl, fone, digitos, fData, hoje, iso, dt, addDias, addMeses, duracaoTxt, DIAS, DIAS_C, MESES, STATUS, promoPct, comDesconto, promoPeriodo } from './lib.js';
 
 const slug = new URLSearchParams(location.search).get('e') || '';
@@ -81,25 +81,21 @@ function PagarBloco({ pix, ag, tel }) {
     </div>`;
 }
 
-/* ---------- pagamento via PIX na confirmação ---------- */
+/* ---------- pagamento via PIX: na confirmação e, depois, na Área do Cliente ---------- */
 function PixBloco({ pix, total, empresa, ag, nome }) {
-  const valor = valorPix(pix, total);
-  const codigo = valor > 0 ? pixCopiaCola(pix, valor, empresa.nome) : '';
-  const [qr, setQr] = useState('');
-  useEffect(() => {
-    if (!codigo) return;
-    import('https://cdn.jsdelivr.net/npm/qrcode@1.5.4/+esm').then(m => (m.default || m).toDataURL(codigo, { margin: 1, width: 360 })).then(setQr).catch(() => {});
-  }, [codigo]);
+  const pago = Number(ag.pago || 0);
+  const valor = Math.max(0, Math.round((valorPix(pix, total) - pago) * 100) / 100);
+  const codigo = valor > 0 ? pixCopiaCola(pix, valor, empresa.nome, empresa.cidade) : '';
   if (!codigo) return '';
   const comprovante = () => window.open(`https://wa.me/55${digitos(empresa.telefone)}?text=${encodeURIComponent(
     `Olá! Segue o comprovante do PIX de ${brl(valor)} do meu agendamento de ${fData(ag.data)} às ${ag.hora_inicio}. Nome: ${nome}`)}`, '_blank');
   return html`
     <div class="pix">
       <h3>Pagamento via PIX</h3>
-      <p>${pix.tipo === 'fixo' || pix.tipo === 'percentual' ? 'Sinal para garantir o horário' : 'Valor do agendamento'}: <b>${brl(valor)}</b></p>
-      ${qr ? html`<img src=${qr} alt="QR code para pagamento via PIX" width="180" height="180" />` : ''}
-      <div class="linha"><input readonly value=${codigo} onFocus=${e => e.target.select()} aria-label="Código PIX copia e cola" />
-        <button class="btn sec" onClick=${() => copiar(codigo, 'Código PIX copiado!')}>Copiar código</button></div>
+      <p>${pago > 0 ? 'Falta pagar' : pix.tipo === 'fixo' || pix.tipo === 'percentual' ? 'Sinal para garantir o horário' : 'Valor do agendamento'}: <b>${brl(valor)}</b></p>
+      <${QrPix} codigo=${codigo} />
+      <p class="mudo peq">No app do seu banco, entre em Pix e escolha “Pix copia e cola”. Se estiver em outro aparelho, use “Ler QR code”.</p>
+      ${pix.nome ? html`<p class="peq">Quem recebe: <b>${pix.nome}</b></p>` : ''}
       ${pix.instrucoes ? html`<p class="mudo">${pix.instrucoes}</p>` : ''}
       ${pix.botao_comprovante !== false && empresa.telefone ? html`<button class="btn sec" onClick=${comprovante}>Enviar comprovante pelo WhatsApp</button>` : ''}
     </div>`;
@@ -295,6 +291,7 @@ function Conta({ d, x }) {
   const [ver, setVer] = useState(null);
   const [rem, setRem] = useState(null);
   const [quando, setQuando] = useState(null);
+  const [pagar, setPagar] = useState(null);
   const [meus, setMeus] = useState({ nome: '', nascimento: '' });
   const carregar = async t => {
     const r = await tentar(() => q(db.rpc('pub_cliente', { p_slug: slug, p_telefone: t })));
@@ -327,6 +324,8 @@ function Conta({ d, x }) {
     </div>`;
 
   const futuro = a => a.status === 'agendado' && `${a.data}T${a.hora_inicio}` >= c.agora;
+  const pixManual = x.pix && (x.pix.modo || 'manual') === 'manual' && x.pix.chave;
+  const falta = a => valorPix(x.pix, a.valor_total) - Number(a.pago || 0);
   const lista = c.agendamentos.filter(a => (aba === 'proximos' ? futuro(a) : !futuro(a)));
   if (aba === 'proximos') lista.reverse();
   return html`
@@ -349,7 +348,8 @@ function Conta({ d, x }) {
             <small class="mudo">${a.hora_inicio} · ${a.profissional}</small></div>
           <div class="acoes">
             <button class="btn link peq" onClick=${() => setVer(a)}>Ver detalhes ›</button>
-            ${futuro(a) && x.mp_ativo && valorPix(x.pix, a.valor_total) - Number(a.pago || 0) > 0 ? html`<button class="btn peq" onClick=${() => tentar(() => pagarOnline(a.id, tel))}>Pagar</button>` : ''}
+            ${futuro(a) && x.mp_ativo && falta(a) > 0 ? html`<button class="btn peq" onClick=${() => tentar(() => pagarOnline(a.id, tel))}>Pagar</button>` : ''}
+            ${futuro(a) && pixManual && falta(a) > 0 ? html`<button class="btn peq" onClick=${() => setPagar(a)}>Pagar com PIX</button>` : ''}
             ${futuro(a) ? html`<button class="btn link peq" onClick=${() => { setQuando(null); setRem(a); }}>Remarcar</button>
               <button class="btn link peq perigo" onClick=${() => cancelar(a)}>Cancelar</button>` : ''}
           </div>
@@ -366,6 +366,12 @@ function Conta({ d, x }) {
           <div><dt>Valor total</dt><dd>${brl(ver.valor_total)}</dd></div><div><dt>Observações</dt><dd>${ver.observacoes || '—'}</dd></div>
         </dl>
         ${d.empresa.config.msg_politica ? html`<h3>Política de cancelamento</h3><p class="mudo">${d.empresa.config.msg_politica}</p>` : ''}
+      <//>` : ''}
+    ${pagar ? html`
+      <${Modal} titulo="Pagar com PIX" onClose=${() => setPagar(null)} largura=${440}>
+        <p class="mudo">${pagar.servicos.map(s => s.nome).join(', ')} · ${fData(pagar.data)} às ${pagar.hora_inicio}</p>
+        <${PixBloco} pix=${x.pix} total=${pagar.valor_total} empresa=${d.empresa} ag=${pagar} nome=${c.cliente.nome} />
+        <p class="mudo peq">Já pagou? O pagamento aparece aqui depois que ${d.empresa.nome} conferir.</p>
       <//>` : ''}
     ${rem ? html`
       <${Modal} titulo="Selecione um dia e horário para remarcar" onClose=${() => setRem(null)} largura=${520}
