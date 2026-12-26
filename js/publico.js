@@ -1,5 +1,5 @@
 // Página pública de agendamento (link enviado aos clientes) e Área do Cliente.
-import { html, render, useState, useEffect, db, q, tentar, toast, Modal, Campo, APP_NOME, CamposExtras, camposFaltando, valorPix, pixCopiaCola, QrPix, aplicarTema,
+import { html, render, useState, useEffect, db, q, tentar, toast, Modal, Campo, APP_NOME, CamposExtras, camposFaltando, valorPix, clienteEscolheValor, pixCopiaCola, QrPix, aplicarTema,
   brl, fone, digitos, fData, hoje, iso, dt, addDias, addMeses, duracaoTxt, DIAS, DIAS_C, MESES, STATUS, promoPct, comDesconto, promoPeriodo } from './lib.js';
 
 const slug = new URLSearchParams(location.search).get('e') || '';
@@ -61,8 +61,9 @@ function Calendario({ servicos, adicionais, prof, ignorar, limiteDias, valor, on
 }
 
 /* ---------- pagamento do agendamento: PIX direto na conta da empresa, cartão pelo Mercado Pago, ou os dois ---------- */
-async function pagarOnline(agendamento, telefone) {
-  const { data, error } = await db.functions.invoke('pagamentos', { body: { acao: 'criar', slug, telefone, agendamento,
+// quanto: 'sinal' ou 'total'. O navegador só manda a escolha; o valor é sempre calculado no servidor.
+async function pagarOnline(agendamento, telefone, quanto) {
+  const { data, error } = await db.functions.invoke('pagamentos', { body: { acao: 'criar', slug, telefone, agendamento, quanto: quanto === 'total' ? 'total' : 'sinal',
     retorno: `${location.origin}${location.pathname}?e=${encodeURIComponent(slug)}` } });
   if (error || !data || data.erro) throw new Error((data && data.erro) || 'Não foi possível iniciar o pagamento. Tente de novo.');
   location.href = data.url;
@@ -70,28 +71,54 @@ async function pagarOnline(agendamento, telefone) {
 // o que a empresa ligou em Configurações > Pagamentos (pix.modo: 'manual', 'mercadopago' ou 'ambos')
 const aceitaPix = x => !!(x.pix && x.pix.modo !== 'mercadopago' && x.pix.chave);
 const aceitaCartao = x => !!(x.pix && x.mp_ativo);
-const faltaPagar = (x, ag) => (x.pix ? Math.max(0, Math.round((valorPix(x.pix, ag.valor_total) - Number(ag.pago || 0)) * 100) / 100) : 0);
+// O que ainda dá para pagar pelo link, já descontado o que foi pago:
+// 'sinal' é o que a empresa pede para garantir o horário (o valor todo, quando ela não trabalha com sinal);
+// 'total' aparece quando a empresa cobra sinal e deixa o cliente pagar o valor completo de uma vez.
+function opcoesPagar(x, ag) {
+  if (!x.pix) return [];
+  const total = Number(ag.valor_total) || 0, pago = Number(ag.pago || 0);
+  const pedido = valorPix(x.pix, total);
+  if (!(pedido > 0)) return [];
+  const falta = v => Math.max(0, Math.round((v - pago) * 100) / 100);
+  const ops = [];
+  if (falta(pedido) > 0) ops.push({ k: 'sinal', valor: falta(pedido) });
+  if (clienteEscolheValor(x.pix) && falta(total) > falta(pedido)) ops.push({ k: 'total', valor: falta(total) });
+  return ops;
+}
 
 // Aparece na confirmação do agendamento e, depois, na Área do Cliente (depois = true).
-// Quando a empresa aceita as duas formas, o cliente escolhe entre PIX e cartão.
+// O cliente escolhe quanto pagar agora (sinal ou valor completo) e, quando a empresa aceita as duas formas, entre PIX e cartão.
 function Pagamento({ x, ag, empresa, tel, nome, depois }) {
   const pix = x.pix || {};
   const [forma, setForma] = useState('pix');
+  const [quanto, setQuanto] = useState('sinal');
   const [oc, setOc] = useState(false);
-  const valor = faltaPagar(x, ag);
+  const ops = opcoesPagar(x, ag);
+  const op = ops.find(o => o.k === quanto) || ops[0];
+  const valor = op ? op.valor : 0;
   const codigo = aceitaPix(x) && valor > 0 ? pixCopiaCola(pix, valor, empresa.nome, empresa.cidade) : '';
   const cartao = aceitaCartao(x);
   if (!(valor > 0) || (!codigo && !cartao)) return '';
   const duas = !!codigo && cartao;
   const f = !cartao ? 'pix' : !codigo ? 'cartao' : forma;
   const soCartao = pix.modo === 'ambos'; // com o PIX direto ligado, a página do Mercado Pago só oferece cartão
-  const abrir = async () => { setOc(true); await tentar(() => pagarOnline(ag.id, tel)); setOc(false); };
+  const escolhe = ops.length > 1;
+  const jaPagou = Number(ag.pago) > 0;
+  const paraODia = Math.max(0, Math.round((Number(ag.valor_total) - Number(ag.pago || 0) - valor) * 100) / 100);
+  const abrir = async () => { setOc(true); await tentar(() => pagarOnline(ag.id, tel, op.k)); setOc(false); };
   const comprovante = () => window.open(`https://wa.me/55${digitos(empresa.telefone)}?text=${encodeURIComponent(
-    `Olá! Segue o comprovante do PIX de ${brl(valor)} do meu agendamento de ${fData(ag.data)} às ${ag.hora_inicio}. Nome: ${nome}`)}`, '_blank');
+    `Olá! Segue o comprovante do PIX de ${brl(valor)}${escolhe ? (op.k === 'total' ? ' (valor completo)' : ' (sinal)') : ''} do meu agendamento de ${fData(ag.data)} às ${ag.hora_inicio}. Nome: ${nome}`)}`, '_blank');
   return html`
     <div class="pix">
       ${depois ? '' : html`<h3>${duas || f === 'cartao' ? 'Pagamento' : 'Pagamento via PIX'}</h3>`}
-      <p>${Number(ag.pago) > 0 ? 'Falta pagar' : pix.tipo === 'fixo' || pix.tipo === 'percentual' ? 'Sinal para garantir o horário' : 'Valor do agendamento'}: <b>${brl(valor)}</b></p>
+      ${escolhe ? html`
+        <p>Quanto você quer pagar agora?</p>
+        <div class="quanto" role="group" aria-label="Quanto pagar agora">
+          ${ops.map(o => html`<button type="button" class=${o.k === op.k ? 'on' : ''} aria-pressed=${o.k === op.k} onClick=${() => setQuanto(o.k)}>
+            <span>${o.k === 'total' ? (jaPagou ? 'Tudo o que falta' : 'Valor completo') : jaPagou ? 'Completar o sinal' : 'Só o sinal'}</span><b>${brl(o.valor)}</b></button>`)}
+        </div>
+        <p class="mudo peq">${op.k === 'total' ? 'Fica tudo pago: não sobra nada para acertar no dia.' : `O sinal garante o seu horário. O restante, ${brl(paraODia)}, você paga no dia.`}</p>`
+      : html`<p>${jaPagou ? 'Falta pagar' : op.k === 'sinal' && (pix.tipo === 'fixo' || pix.tipo === 'percentual') ? 'Sinal para garantir o horário' : 'Valor do agendamento'}: <b>${brl(valor)}</b></p>`}
       ${duas ? html`
         <div class="abas formas" role="group" aria-label="Forma de pagamento">
           ${[['pix', 'PIX'], ['cartao', 'Cartão']].map(([k, t]) => html`<button type="button" class=${f === k ? 'on' : ''} aria-pressed=${f === k} onClick=${() => setForma(k)}>${t}</button>`)}
@@ -332,7 +359,8 @@ function Conta({ d, x }) {
   const futuro = a => a.status === 'agendado' && `${a.data}T${a.hora_inicio}` >= c.agora;
   // com PIX direto abre a janela de pagamento (com a escolha, se também houver cartão); só com Mercado Pago vai direto para lá
   const comPix = aceitaPix(x), comCartao = aceitaCartao(x);
-  const abrirPagamento = a => (comPix ? setPagar(a) : tentar(() => pagarOnline(a.id, tel)));
+  // só com Mercado Pago e sem nada para escolher, o cliente vai direto para lá; nos outros casos abre a janela de pagamento
+  const abrirPagamento = a => { const ops = opcoesPagar(x, a); return comPix || ops.length > 1 ? setPagar(a) : tentar(() => pagarOnline(a.id, tel, ops[0]?.k)); };
   const lista = c.agendamentos.filter(a => (aba === 'proximos' ? futuro(a) : !futuro(a)));
   if (aba === 'proximos') lista.reverse();
   return html`
@@ -355,7 +383,7 @@ function Conta({ d, x }) {
             <small class="mudo">${a.hora_inicio} · ${a.profissional}</small></div>
           <div class="acoes">
             <button class="btn link peq" onClick=${() => setVer(a)}>Ver detalhes ›</button>
-            ${futuro(a) && (comPix || comCartao) && faltaPagar(x, a) > 0 ? html`<button class="btn peq" onClick=${() => abrirPagamento(a)}>${comCartao ? 'Pagar' : 'Pagar com PIX'}</button>` : ''}
+            ${futuro(a) && (comPix || comCartao) && opcoesPagar(x, a).length ? html`<button class="btn peq" onClick=${() => abrirPagamento(a)}>${Number(a.pago) > 0 ? 'Pagar o restante' : comCartao ? 'Pagar' : 'Pagar com PIX'}</button>` : ''}
             ${futuro(a) ? html`<button class="btn link peq" onClick=${() => { setQuando(null); setRem(a); }}>Remarcar</button>
               <button class="btn link peq perigo" onClick=${() => cancelar(a)}>Cancelar</button>` : ''}
           </div>

@@ -373,9 +373,12 @@ export function valorPix(pix, total) {
   const t = Number(total) || 0;
   if (!pix) return 0;
   if (pix.tipo === 'fixo') return Math.min(t, Number(pix.valor_fixo) || 0);
-  if (pix.tipo === 'percentual') return Math.round(t * (Number(pix.percentual) || 0)) / 100;
+  if (pix.tipo === 'percentual') return Math.min(t, Math.round(t * (Number(pix.percentual) || 0)) / 100);
   return t;
 }
+// Quando a empresa cobra sinal (fixo ou percentual), o cliente pode preferir pagar o valor completo de uma vez.
+// Vem ligado; a empresa desliga em Configurações > Pagamentos (pix.cliente_escolhe = false).
+export const clienteEscolheValor = pix => !!pix && (pix.tipo === 'fixo' || pix.tipo === 'percentual') && pix.cliente_escolhe !== false;
 const limpo = (t, n) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9 ]/g, '').trim().slice(0, n).trim();
 const tlv = (id, v) => id + String(v.length).padStart(2, '0') + v;
 function crc16(s) {

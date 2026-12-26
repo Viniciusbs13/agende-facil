@@ -36,6 +36,8 @@ export function Configuracoes({ ctx, so }) {
     const direto = pix.ativo && usaPix; // PIX direto na conta da empresa
     if (direto && !String(pix.chave || '').trim()) return toast(usaMp ? 'Informe a chave PIX ou desmarque “PIX direto na sua conta”.' : 'Informe a chave PIX ou desative a cobrança pelo link.', 'erro');
     if (direto && erroChavePix(pix.chave, pix.tipo_chave)) return toast(erroChavePix(pix.chave, pix.tipo_chave), 'erro');
+    if (pix.ativo && pix.tipo === 'fixo' && !(Number(pix.valor_fixo) > 0)) return toast('Informe o valor do sinal.', 'erro');
+    if (pix.ativo && pix.tipo === 'percentual' && !(Number(pix.percentual) >= 1 && Number(pix.percentual) <= 100)) return toast('O percentual do sinal deve ficar entre 1 e 100.', 'erro');
     const { id, criado_em, ...dados } = v;
     if (direto) dados.config = { ...dados.config, pix: { ...pix, chave: String(pix.chave).trim(), tipo_chave: tipoChavePix(pix.chave, pix.tipo_chave) } };
     Object.keys(dados).forEach(k => { if (dados[k] === '') dados[k] = null; });
@@ -159,11 +161,14 @@ export function Configuracoes({ ctx, so }) {
           ${pix.ativo ? html`
             <div class="grade2">
               <${Campo} label="Quanto cobrar">
-                <select value=${pix.tipo || 'total'} onChange=${e => setPix({ tipo: e.target.value })}>${op([['total', 'Valor total do agendamento'], ['fixo', 'Sinal fixo'], ['percentual', 'Sinal percentual']])}</select>
+                <select value=${pix.tipo || 'total'} onChange=${e => setPix({ tipo: e.target.value, ...(e.target.value === 'percentual' && !pix.percentual ? { percentual: 50 } : {}) })}>${op([['total', 'Valor total do agendamento'], ['fixo', 'Sinal fixo'], ['percentual', 'Sinal percentual']])}</select>
               <//>
               ${pix.tipo === 'fixo' ? html`<${Campo} label="Valor do sinal (R$)" req><input type="number" min="0" step="0.01" value=${pix.valor_fixo ?? ''} onInput=${e => setPix({ valor_fixo: e.target.value })} /><//>` : ''}
               ${pix.tipo === 'percentual' ? html`<${Campo} label="Percentual do agendamento (%)" req><input type="number" min="1" max="100" value=${pix.percentual ?? ''} onInput=${e => setPix({ percentual: e.target.value })} /><//>` : ''}
             </div>
+            ${pix.tipo === 'fixo' || pix.tipo === 'percentual' ? html`
+              <${Chk} label="O cliente pode escolher pagar o valor completo" checked=${pix.cliente_escolhe !== false} onChange=${e => setPix({ cliente_escolhe: e.target.checked })}
+                dica="Na hora de pagar, ele escolhe entre só o sinal e o valor completo de uma vez. Desmarcado, o link cobra só o sinal." />` : ''}
             <h3>Formas de pagamento</h3>
             <p class="mudo peq">Ligue uma ou as duas. Com as duas ligadas, o cliente escolhe na hora de pagar: PIX direto na sua conta ou cartão pelo Mercado Pago.</p>
             <${Chk} label="PIX direto na sua conta" checked=${usaPix} onChange=${e => forma('pix', e)}
@@ -290,35 +295,59 @@ function Galeria({ fotos, pasta, onChange }) {
     </div>`;
 }
 
+// Dias inteiros sem atendimento: da empresa toda (feriado) ou de uma pessoa só (folga, férias).
+// quem = '' (ainda não escolheu), 'todos' (empresa inteira) ou o id de um profissional.
 function DatasBloqueadas({ ctx }) {
   const [ls, setLs] = useState(null);
+  const [profs, setProfs] = useState([]);
   const [novo, setNovo] = useState(false);
-  const f = useForm({ data_inicio: hoje(), data_fim: hoje(), motivo: '' });
-  const carregar = () => tentar(async () => setLs(await q(db.from('bloqueios').select('*').is('profissional_id', null).is('hora_inicio', null).order('data_inicio'))));
-  useEffect(() => { carregar(); }, []);
+  const f = useForm({ quem: '', data_inicio: hoje(), data_fim: hoje(), motivo: '' });
+  const v = f.v;
+  const carregar = () => tentar(async () => setLs(await q(db.from('bloqueios').select('*').is('hora_inicio', null).order('data_inicio'))));
+  useEffect(() => { carregar(); tentar(async () => setProfs(await q(db.from('profissionais').select('id,nome,ativo').order('nome')))); }, []);
+  const ativos = profs.filter(p => p.ativo);
+  const equipe = ativos.length > 1; // com uma pessoa só, bloquear a empresa e bloquear a pessoa dá no mesmo
+  const dono = b => (b.profissional_id ? profs.find(p => p.id === b.profissional_id)?.nome || 'Profissional' : 'Toda a empresa');
+  const abrir = () => { f.setV({ quem: equipe ? '' : 'todos', data_inicio: hoje(), data_fim: hoje(), motivo: '' }); setNovo(true); };
   const salvar = async () => {
-    if (f.v.data_fim < f.v.data_inicio) return toast('A data de fim deve ser igual ou depois da de início.', 'erro');
-    if (await tentar(() => q(db.from('bloqueios').insert({ empresa_id: ctx.empresa.id, ...f.v, motivo: f.v.motivo.trim() || null })), 'Datas bloqueadas.')) { setNovo(false); carregar(); }
+    if (!v.quem) return toast('Escolha quem não vai atender nessas datas.', 'erro');
+    if (v.data_fim < v.data_inicio) return toast('A data de fim deve ser igual ou depois da de início.', 'erro');
+    const pessoa = ativos.find(p => p.id === v.quem);
+    if (await tentar(() => q(db.from('bloqueios').insert({ empresa_id: ctx.empresa.id, profissional_id: v.quem === 'todos' ? null : v.quem,
+      data_inicio: v.data_inicio, data_fim: v.data_fim, motivo: v.motivo.trim() || null })),
+      pessoa ? `Datas bloqueadas na agenda de ${pessoa.nome}.` : 'Datas bloqueadas.')) { setNovo(false); carregar(); }
   };
   const remover = async b => {
-    if (!confirm('Remover este bloqueio de datas?')) return;
+    if (!confirm(equipe || b.profissional_id ? `Remover este bloqueio de datas (${dono(b)})?` : 'Remover este bloqueio de datas?')) return;
     if (await tentar(() => q(db.from('bloqueios').delete().eq('id', b.id)), 'Bloqueio removido.')) carregar();
   };
+  const comQuem = equipe || (ls || []).some(b => b.profissional_id);
+  const efeito = !v.quem ? 'Escolha uma pessoa para bloquear só a agenda dela.'
+    : v.quem === 'todos' ? 'Ninguém da empresa recebe agendamentos nessas datas.'
+    : 'Só a agenda dessa pessoa fica bloqueada. O restante da equipe continua recebendo agendamentos.';
   return html`
     <section class="bloco">
-      <div class="titulo"><h2>Datas bloqueadas</h2><button class="btn" onClick=${() => setNovo(true)}>Adicionar nova data</button></div>
-      <p class="mudo peq">Datas em que a empresa não atende, como feriados e férias. Para bloquear só um intervalo de horas, use “Bloquear horário” na Agenda.</p>
+      <div class="titulo"><h2>Datas bloqueadas</h2><button class="btn" onClick=${abrir}>Adicionar nova data</button></div>
+      <p class="mudo peq">${equipe ? 'Dias inteiros sem atendimento: da empresa toda, como feriados, ou de uma pessoa só, como folgas e férias.' : 'Dias inteiros em que a empresa não atende, como feriados e férias.'} Para bloquear só algumas horas, use “Bloquear horário” na Agenda.</p>
       <div class="tabela-rolagem"><table>
-        <thead><tr><th>Data de início</th><th>Data de término</th><th>Motivo</th><th></th></tr></thead>
+        <thead><tr>${comQuem ? html`<th>Quem não atende</th>` : ''}<th>Data de início</th><th>Data de término</th><th>Motivo</th><th></th></tr></thead>
         <tbody>
-          ${ls && ls.length === 0 ? html`<tr><td colspan="4" class="mudo centro">Nenhuma data bloqueada.</td></tr>` : ''}
-          ${(ls || []).map(b => html`<tr><td>${fData(b.data_inicio)}</td><td>${fData(b.data_fim)}</td><td>${b.motivo || '—'}</td>
+          ${ls && ls.length === 0 ? html`<tr><td colspan=${comQuem ? 5 : 4} class="mudo centro">Nenhuma data bloqueada.</td></tr>` : ''}
+          ${(ls || []).map(b => html`<tr>${comQuem ? html`<td>${b.profissional_id ? dono(b) : html`<b>Toda a empresa</b>`}</td>` : ''}<td>${fData(b.data_inicio)}</td><td>${fData(b.data_fim)}</td><td>${b.motivo || '—'}</td>
             <td><button class="btn link peq" onClick=${() => remover(b)}>Remover</button></td></tr>`)}
         </tbody>
       </table></div>
       ${novo ? html`
         <${Modal} titulo="Bloquear datas" onClose=${() => setNovo(false)} largura=${460}
           rodape=${html`<span class="espaco"></span><button class="btn sec" onClick=${() => setNovo(false)}>Fechar</button><button class="btn" onClick=${salvar}>Bloquear datas</button>`}>
+          ${equipe ? html`
+            <${Campo} label="Quem não vai atender" req dica=${efeito}>
+              <select value=${v.quem} onChange=${e => f.set('quem', e.target.value)}>
+                <option value="" disabled>Escolha…</option>
+                ${ativos.map(p => html`<option value=${p.id}>${p.nome}</option>`)}
+                <option value="todos">Toda a empresa</option>
+              </select>
+            <//>` : ''}
           <div class="grade2">
             <${Campo} label="Data de início" req><input type="date" ...${f.txt('data_inicio')} /><//>
             <${Campo} label="Data de fim" req><input type="date" ...${f.txt('data_fim')} /><//>

@@ -313,25 +313,33 @@ export function AgModal({ ctx, pref, onClose, onSalvo }) {
 }
 
 /* ================= bloqueio de horário ================= */
+// O bloqueio de uma pessoa fecha só a agenda dela; "toda a empresa" fecha a de todos. Por isso a escolha é obrigatória:
+// quem = '' (ainda não escolheu), 'todos' (empresa inteira) ou o id de um profissional.
 function BloqueioModal({ ctx, profs, pref, onClose, onSalvo }) {
-  const f = useForm({ profissional_id: pref.profissional_id || (ctx.nivel < 3 ? ctx.prof.id : ''), data_inicio: pref.data || hoje(), data_fim: pref.data || hoje(),
+  const f = useForm({ quem: pref.profissional_id || (ctx.nivel < 3 ? ctx.prof.id : profs.length === 1 ? profs[0].id : ''), data_inicio: pref.data || hoje(), data_fim: pref.data || hoje(),
     diaInteiro: false, hora_inicio: pref.hora || '12:00', hora_fim: pref.hora ? hm(min(pref.hora) + 60) : '13:00', motivo: '' });
   const v = f.v;
+  const pessoa = profs.find(p => p.id === v.quem);
   const salvar = async () => {
+    if (!v.quem) return toast('Escolha de quem é a agenda que você quer bloquear.', 'erro');
     if (v.data_fim < v.data_inicio) return toast('A data final deve ser igual ou depois da inicial.', 'erro');
     if (!v.diaInteiro && v.hora_fim <= v.hora_inicio) return toast('A hora final deve ser depois da inicial.', 'erro');
-    const ok = await tentar(() => q(db.from('bloqueios').insert({ empresa_id: ctx.empresa.id, profissional_id: v.profissional_id || null,
+    const ok = await tentar(() => q(db.from('bloqueios').insert({ empresa_id: ctx.empresa.id, profissional_id: v.quem === 'todos' ? null : v.quem,
       data_inicio: v.data_inicio, data_fim: v.data_fim, hora_inicio: v.diaInteiro ? null : v.hora_inicio, hora_fim: v.diaInteiro ? null : v.hora_fim,
-      motivo: v.motivo.trim() || null })), 'Horário bloqueado.');
+      motivo: v.motivo.trim() || null })), v.quem === 'todos' ? 'Agenda de toda a empresa bloqueada.' : `Agenda de ${pessoa ? pessoa.nome : 'quem você escolheu'} bloqueada.`);
     if (ok) onSalvo();
   };
+  const efeito = !v.quem ? 'Escolha uma pessoa para bloquear só a agenda dela.'
+    : v.quem === 'todos' ? 'Ninguém da empresa recebe agendamentos nesse período.'
+    : profs.length > 1 ? `Só a agenda de ${pessoa ? pessoa.nome : 'quem você escolheu'} fica bloqueada. O restante da equipe continua recebendo agendamentos.` : '';
   return html`
     <${Modal} titulo="Bloquear horário" onClose=${onClose} largura=${520}
       rodape=${html`<span class="espaco"></span><button class="btn sec" onClick=${onClose}>Fechar</button><button class="btn" onClick=${salvar}>Bloquear</button>`}>
-      <${Campo} label="Profissional" req>
-        <select ...${f.txt('profissional_id')} onChange=${e => f.set('profissional_id', e.target.value)} disabled=${ctx.nivel < 3}>
-          ${ctx.nivel >= 3 ? html`<option value="">Toda a empresa</option>` : ''}
+      <${Campo} label="Bloquear a agenda de" req dica=${efeito}>
+        <select value=${v.quem} onChange=${e => f.set('quem', e.target.value)} disabled=${ctx.nivel < 3}>
+          <option value="" disabled>Escolha…</option>
           ${profs.map(p => html`<option value=${p.id}>${p.nome}</option>`)}
+          ${ctx.nivel >= 3 ? html`<option value="todos">Toda a empresa</option>` : ''}
         </select>
       <//>
       <div class="grade2">
@@ -399,8 +407,10 @@ export function Agenda({ ctx }) {
   const titulo = visao === 'mes' ? `${MESES[dt(data).getMonth()]} ${data.slice(0, 4)}`
     : visao === 'dia' ? `${DIAS[dt(data).getDay()]}, ${fData(data)}` : `${fData(ini)} a ${fData(fim)}`;
 
+  const nomeDe = id => (profs.find(p => p.id === id)?.nome || 'Profissional').split(' ')[0];
   const removerBloqueio = async b => {
-    if (!confirm(`Remover o bloqueio${b.motivo ? ` “${b.motivo}”` : ''}?`)) return;
+    const dono = b.profissional_id ? `da agenda de ${nomeDe(b.profissional_id)}` : profs.length > 1 ? 'de toda a empresa' : '';
+    if (!confirm(`Remover o bloqueio ${dono}${b.motivo ? ` “${b.motivo}”` : ''}?`.replace(/\s+/g, ' ').replace(' ?', '?'))) return;
     if (await tentar(() => q(db.from('bloqueios').delete().eq('id', b.id)), 'Bloqueio removido.')) carregar();
   };
   const salvarSlot = async n => {
@@ -429,19 +439,33 @@ export function Agenda({ ctx }) {
     ctx.abrirAg({ data: col.data, hora: hm(m), profissional_id: col.profs.length === 1 ? col.profs[0].id : '' });
   };
 
+  // Numa coluna com várias pessoas (visão de semana), o bloqueio de uma pessoa só não pode cobrir o dia de todo mundo:
+  // o de dia inteiro vira um aviso no cabeçalho do dia e o de algumas horas vira uma faixa da cor dela, ao lado dos agendamentos.
+  const bloqueiosDa = c => {
+    const ids = c.profs.map(p => p.id), varias = c.profs.length > 1;
+    const doDia = dados.bloqs.filter(b => c.data >= b.data_inicio && c.data <= b.data_fim && (!b.profissional_id || ids.includes(b.profissional_id)));
+    const soDela = b => varias && !!b.profissional_id;
+    return { cobrem: doDia.filter(b => !soDela(b)), avisos: doDia.filter(b => soDela(b) && !b.hora_inicio), faixas: doDia.filter(b => soDela(b) && b.hora_inicio) };
+  };
+  const textoBloqueio = b => (b.profissional_id || profs.length < 2 ? b.motivo || 'Bloqueado' : `${b.motivo || 'Bloqueado'} · toda a empresa`);
+
   const grade = () => html`
     <div class="grade-agenda" style=${`--cols:${colunas.length}`}>
       <div class="cab-hora"></div>
-      ${colunas.map(c => html`<div class="cab-col ${c.hoje ? 'hoje' : ''}" onClick=${() => visao === 'semana' && (setData(c.data), setVisao('dia'))}>${c.titulo}</div>`)}
+      ${colunas.map(c => html`<div class="cab-col ${c.hoje ? 'hoje' : ''}" onClick=${() => visao === 'semana' && (setData(c.data), setVisao('dia'))}>${c.titulo}
+        ${bloqueiosDa(c).avisos.map(b => html`<button type="button" class="aviso-bloq" style=${`--cor:${cor(b.profissional_id)}`} title="Clique para remover"
+          onClick=${e => { e.stopPropagation(); removerBloqueio(b); }}>${nomeDe(b.profissional_id)}: ${b.motivo || 'dia bloqueado'}</button>`)}</div>`)}
       <div class="col-horas" style=${`height:${(hFim - hIni) * ppm}px`}>
         ${Array.from({ length: (hFim - hIni) / 60 }, (_, i) => html`<span style=${`top:${i * 60 * ppm}px`}>${hm(hIni + i * 60)}</span>`)}
       </div>
       ${colunas.map(c => {
         const ids = c.profs.map(p => p.id);
         const dow = dt(c.data).getDay();
-        const evs = organizar(dados.ags.filter(a => a.data === c.data && ids.includes(a.profissional_id))
-          .map(a => ({ a, i: min(h5(a.hora_inicio)), f: min(h5(a.hora_fim)) })));
-        const bl = dados.bloqs.filter(b => c.data >= b.data_inicio && c.data <= b.data_fim && (!b.profissional_id || ids.includes(b.profissional_id)));
+        const { cobrem: bl, faixas } = bloqueiosDa(c);
+        const evs = organizar([
+          ...dados.ags.filter(a => a.data === c.data && ids.includes(a.profissional_id)).map(a => ({ a, i: min(h5(a.hora_inicio)), f: min(h5(a.hora_fim)) })),
+          ...faixas.map(b => ({ b, i: Math.max(min(h5(b.hora_inicio)), hIni), f: Math.min(min(h5(b.hora_fim)), hFim) })).filter(x => x.f > x.i),
+        ]);
         // faixas fora do expediente (união do expediente dos profissionais da coluna)
         const trab = c.profs.flatMap(p => (p.horarios?.[dow] || []).map(f => [min(f.i), min(f.f)])).sort((x, y) => x[0] - y[0]);
         const fora = []; let cur = hIni;
@@ -452,14 +476,17 @@ export function Agenda({ ctx }) {
             ${fora.map(([i, f]) => html`<div class="fora" style=${`top:${(i - hIni) * ppm}px;height:${(f - i) * ppm}px`}></div>`)}
             ${bl.map(b => { const i = b.hora_inicio ? min(h5(b.hora_inicio)) : hIni, f = b.hora_fim ? min(h5(b.hora_fim)) : hFim;
               return html`<div class="bloqueio" title="Clique para remover" style=${`top:${(Math.max(i, hIni) - hIni) * ppm}px;height:${(Math.min(f, hFim) - Math.max(i, hIni)) * ppm}px`}
-                onClick=${() => removerBloqueio(b)}>${b.motivo || 'Bloqueado'}</div>`; })}
+                onClick=${() => removerBloqueio(b)}>${textoBloqueio(b)}</div>`; })}
             ${c.data === hoje() && min(agoraHM()) > hIni && min(agoraHM()) < hFim ? html`<div class="agora" style=${`top:${(min(agoraHM()) - hIni) * ppm}px`}></div>` : ''}
-            ${evs.map(({ a, i, f, l, n }) => html`
+            ${evs.map(({ a, b, i, f, l, n }) => (b ? html`
+              <div class="bloqueio da-pessoa" title="Clique para remover" onClick=${() => removerBloqueio(b)}
+                style=${`top:${(i - hIni) * ppm}px;height:${Math.max(18, (f - i) * ppm - 2)}px;left:calc(${(l / Math.max(n, 2)) * 100}% + 2px);width:calc(${100 / Math.max(n, 2)}% - 4px);--cor:${cor(b.profissional_id)}`}>
+                ${nomeDe(b.profissional_id)}: ${b.motivo || 'bloqueado'}</div>` : html`
               <button class="evento ${a.status} ${a.tipo}" onClick=${() => ctx.abrirAg({ id: a.id })}
                 style=${`top:${(i - hIni) * ppm}px;height:${Math.max(18, (f - i) * ppm - 2)}px;left:calc(${(l / n) * 100}% + 2px);width:calc(${100 / n}% - 4px);--cor:${cor(a.profissional_id)}`}>
                 <b>${h5(a.hora_inicio)} ${a.cliente?.nome}</b>
                 <span>${a.servicos.map(s => s.nome).join(', ')}${a.tipo === 'encaixe' ? ' · encaixe' : ''}</span>
-              </button>`)}
+              </button>`))}
           </div>`;
       })}
     </div>`;
@@ -488,7 +515,7 @@ export function Agenda({ ctx }) {
         <h1>Agenda</h1>
         <div class="seg">${[['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês']].map(([k, t]) => html`<button class=${visao === k ? 'on' : ''} onClick=${() => setVisao(k)}>${t}</button>`)}</div>
         <span class="espaco"></span>
-        <button class="btn sec" onClick=${() => setBloq({ data })}>Bloquear horário</button>
+        <button class="btn sec" onClick=${() => setBloq({ data, profissional_id: visiveis.length === 1 ? visiveis[0].id : '' })}>Bloquear horário</button>
         ${ctx.nivel >= 2 ? html`<button class="btn" onClick=${() => ctx.abrirAg({ data })}>+ Novo agendamento</button>` : ''}
       </div>
       <div class="barra-agenda">
