@@ -21,6 +21,13 @@ const preco = s => {
   return pct ? html`<s class="de">${brl(s.preco)}</s> ${pre}${brl(comDesconto(s.preco, pct))} <i class="off">-${pct}%</i>` : pre + brl(s.preco);
 };
 const dataLonga = d => `${DIAS[dt(d).getDay()]}, ${fData(d)}`;
+// WhatsApp digitado ou colado: só os números, sem zero na frente do DDD e sem o 55 do país quando o número vem inteiro
+// (colado ou preenchido pelo aparelho). Digitado, o 55 fica: também é DDD (Rio Grande do Sul).
+const soTel = (v, colado) => {
+  let d = digitos(v).replace(/^0+/, '');
+  if (d.startsWith('55') && (/^\s*\+/.test(v) || (colado && d.length >= 12))) d = d.slice(2).replace(/^0+/, '');
+  return d.slice(0, 11);
+};
 
 /* ---------- calendário com dias e horários livres ---------- */
 function Calendario({ servicos, adicionais, prof, ignorar, limiteDias, valor, onEscolher }) {
@@ -152,6 +159,7 @@ function Fluxo({ d, x, inicial, onClose }) {
   const [feito, setFeito] = useState(null);
   const [oc, setOc] = useState(false);
   const [base, setBase] = useState([]); // serviços que o cliente escolheu por conta própria, antes das sugestões
+  const [achado, setAchado] = useState(null); // última consulta pelo WhatsApp digitado: { tel, cliente } (cliente vazio = número novo)
 
   const escolhidos = d.servicos.filter(s => servs.includes(s.id));
   const adPossiveis = d.adicionais.filter(a => escolhidos.some(s => s.adicionais.includes(a.id)));
@@ -191,13 +199,20 @@ function Fluxo({ d, x, inicial, onClose }) {
     if (equipe.length === 1) { setProf(equipe[0].id); return setEtapa('horario'); }
     setEtapa('profissional');
   };
-  const aposTelefone = async () => {
-    if (digitos(tel).length < 10) return toast('Informe seu WhatsApp com DDD.', 'erro');
+  // WhatsApp e nome ficam numa tela só. Quem já é cliente é reconhecida pelo WhatsApp e não precisa digitar o nome.
+  const buscar = async t => (await q(db.rpc('pub_cliente', { p_slug: slug, p_telefone: t })))?.cliente || null;
+  const reconhecida = achado && achado.tel === digitos(tel) ? achado.cliente : null;
+  const aposDados = async () => {
+    if (oc) return;
+    const t = digitos(tel);
+    if (t.length < 10) return toast('Informe seu WhatsApp com DDD.', 'erro');
     setOc(true);
     await tentar(async () => {
-      const r = await q(db.rpc('pub_cliente', { p_slug: slug, p_telefone: tel }));
-      setCliente(r?.cliente || null);
-      setEtapa(r?.cliente ? 'revisao' : 'dados');
+      const c = achado && achado.tel === t ? achado.cliente : await buscar(t);
+      setAchado({ tel: t, cliente: c });
+      if (!c && nome.trim().length < 2) return toast('Informe seu nome e sobrenome.', 'erro');
+      if (!c && cfg.pedir_nascimento && !nasc) return toast('Informe sua data de nascimento.', 'erro');
+      setCliente(c); setEtapa('revisao');
     });
     setOc(false);
   };
@@ -215,10 +230,10 @@ function Fluxo({ d, x, inicial, onClose }) {
   };
   const voltar = { adicionais: 'servicos', profissional: temExtra ? 'adicionais' : 'servicos',
     horario: equipe.length > 1 ? 'profissional' : temExtra ? 'adicionais' : 'servicos',
-    telefone: 'horario', dados: 'telefone', revisao: 'horario' }[etapa];
+    dados: 'horario', revisao: lerTel() && tel ? 'horario' : 'dados' }[etapa];
 
   const titulos = { servicos: 'Escolha os serviços', adicionais: 'Deseja adicionar algo?', profissional: 'Escolha o profissional', horario: 'Selecione um dia e horário',
-    telefone: 'Preencha seus dados', dados: 'Preencha seus dados', revisao: 'Confirme seu agendamento', ok: 'Agendamento confirmado' };
+    dados: 'Preencha seus dados', revisao: 'Confirme seu agendamento', ok: 'Agendamento confirmado' };
   const resumo = (a = null) => html`
     <dl class="resumo">
       <div><dt>Data</dt><dd>${a ? fData(a.data) : dataLonga(quando.data)}</dd></div>
@@ -242,14 +257,21 @@ function Fluxo({ d, x, inicial, onClose }) {
       ${voltar ? html`<button class="btn link" onClick=${() => setEtapa(voltar)}>‹ Voltar</button>` : ''}<span class="espaco"></span>
       ${etapa === 'servicos' ? html`<button class="btn" disabled=${!servs.length} onClick=${aposServicos}>Próximo ›</button>` : ''}
       ${etapa === 'adicionais' ? html`<button class="btn" onClick=${aposAdicionais}>Próximo ›</button>` : ''}
-      ${etapa === 'horario' ? html`<button class="btn" disabled=${!quando} onClick=${() => setEtapa(lerTel() && tel ? 'revisao' : 'telefone')}>Próximo ›</button>` : ''}
-      ${etapa === 'telefone' ? html`<button class="btn" disabled=${oc} onClick=${aposTelefone}>Próximo ›</button>` : ''}
-      ${etapa === 'dados' ? html`<button class="btn" onClick=${() => (nome.trim().length < 2 ? toast('Informe seu nome e sobrenome.', 'erro')
-        : cfg.pedir_nascimento && !nasc ? toast('Informe sua data de nascimento.', 'erro') : setEtapa('revisao'))}>Próximo ›</button>` : ''}
+      ${etapa === 'horario' ? html`<button class="btn" disabled=${!quando} onClick=${() => setEtapa(lerTel() && tel ? 'revisao' : 'dados')}>Próximo ›</button>` : ''}
+      ${etapa === 'dados' ? html`<button class="btn" disabled=${oc} onClick=${aposDados}>Próximo ›</button>` : ''}
       ${etapa === 'revisao' ? html`<button class="btn" disabled=${oc} onClick=${confirmar}>${oc ? 'Confirmando…' : 'Confirmar ✓'}</button>` : ''}`;
 
   // cliente que já entrou antes: busca o nome para a revisão
   useEffect(() => { if (lerTel()) tentar(async () => { const r = await q(db.rpc('pub_cliente', { p_slug: slug, p_telefone: lerTel() })); if (r?.cliente) setCliente(r.cliente); else { gravarTel(''); } }); }, []);
+  // na tela de dados: com o WhatsApp completo, confere sozinho se já é cliente (sem aviso de erro: a conferência se repete ao avançar)
+  useEffect(() => {
+    const t = digitos(tel);
+    if (etapa !== 'dados' || t.length < 10 || (achado && achado.tel === t)) return;
+    let vivo = true;
+    const h = setTimeout(async () => { try { const c = await buscar(t); if (vivo) setAchado({ tel: t, cliente: c }); } catch { /* sem conexão agora: confere ao avançar */ } }, 400);
+    return () => { vivo = false; clearTimeout(h); };
+  }, [etapa, tel]);
+  useEffect(() => { if (etapa === 'dados' && !tel) document.getElementById('dados-tel')?.focus(); }, [etapa]);
 
   return html`
     <${Modal} titulo=${titulos[etapa]} onClose=${onClose} largura=${520} rodape=${rodape}>
@@ -288,21 +310,22 @@ function Fluxo({ d, x, inicial, onClose }) {
       ${etapa === 'horario' ? html`<${Calendario} key=${servs.join() + adics.join() + prof} servicos=${servs} adicionais=${adEscolhidos.map(a => a.id)} prof=${prof}
         limiteDias=${cfg.limite_dias} valor=${quando} onEscolher=${(data, hora) => setQuando({ data, hora })} />` : ''}
 
-      ${etapa === 'telefone' ? html`
-        <${Campo} label="Digite seu WhatsApp"><input inputmode="tel" placeholder="(00) 00000-0000" value=${fone(tel)}
-          onInput=${e => setTel(digitos(e.target.value).slice(0, 11))} onKeyDown=${e => e.key === 'Enter' && aposTelefone()} /><//>
-        <p class="mudo peq">Usamos seu número para identificar seus agendamentos.</p>` : ''}
-
       ${etapa === 'dados' ? html`
-        <${Campo} label="Nome e sobrenome"><input value=${nome} onInput=${e => setNome(e.target.value)} placeholder="Nome e sobrenome" /><//>
-        ${cfg.pedir_nascimento ? html`<${Campo} label="Data de nascimento"><input type="date" value=${nasc} onInput=${e => setNasc(e.target.value)} /><//>` : ''}
-        <${Campo} label="WhatsApp"><input disabled value=${fone(tel)} /><//>` : ''}
+        <${Campo} label="WhatsApp" dica="Usamos seu número para identificar seus agendamentos.">
+          <input id="dados-tel" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="(00) 00000-0000" value=${fone(tel)}
+            onInput=${e => { const t = soTel(e.target.value, !e.inputType || /^insert(From|Replacement)/.test(e.inputType)); e.target.value = fone(t); setTel(t); }}
+            onKeyDown=${e => e.key === 'Enter' && (reconhecida || nome.trim() ? aposDados() : document.getElementById('dados-nome')?.focus())} /><//>
+        ${reconhecida ? html`
+          <p class="reconhecida" role="status"><b>Que bom ver você de novo, ${reconhecida.nome.trim().split(/\s+/)[0]}.</b><span>Seu cadastro já está aqui. É só continuar.</span></p>` : html`
+          <${Campo} label="Nome e sobrenome"><input id="dados-nome" autocomplete="name" placeholder="Nome e sobrenome" value=${nome}
+            onInput=${e => setNome(e.target.value)} onKeyDown=${e => e.key === 'Enter' && aposDados()} /><//>
+          ${cfg.pedir_nascimento ? html`<${Campo} label="Data de nascimento"><input type="date" autocomplete="bday" value=${nasc} onInput=${e => setNasc(e.target.value)} /><//>` : ''}`}` : ''}
 
       ${etapa === 'revisao' ? html`
         <p class="destaque aviso-cor">Revise seu agendamento</p>
         ${resumo()}
         <dl class="resumo"><div><dt>Nome</dt><dd>${cliente?.nome || nome}</dd></div><div><dt>Telefone</dt><dd>${fone(tel)}</dd></div></dl>
-        <p class="mudo peq">Não é você? <button class="btn link peq" onClick=${() => { gravarTel(''); setCliente(null); setTel(''); setEtapa('telefone'); }}>Trocar telefone</button></p>
+        ${cliente ? html`<p class="mudo peq">Não é você? <button class="btn link peq" onClick=${() => { gravarTel(''); setCliente(null); setTel(''); setEtapa('dados'); }}>Trocar telefone</button></p>` : ''}
         <${CamposExtras} campos=${x.campos} valor=${extras} onChange=${setExtras} />
         <${Campo} label="Observações"><textarea rows="2" value=${obs} onInput=${e => setObs(e.target.value)} placeholder="Se precisar, deixe uma observação para o seu agendamento."></textarea><//>` : ''}
 
