@@ -8,37 +8,48 @@ const ehUnha = e => /nail|unha|esmalt|manicure|pedicure/i.test(`${e.ramo || ''} 
 
 /* ---------- o pedido que a pessoa cola no Claude ---------- */
 const corDa = empresa => (/^#[0-9a-f]{6}$/i.test(empresa.cor_tema || '') ? empresa.cor_tema : '#5b4bff'); // sem cor escolhida, vale a do Agende Fácil
+const enderecoTeste = empresa => `${SITE}/agenda/teste${ehUnha(empresa) ? '-unhas' : ''}`; // agendas inventadas, ver api/agenda.js
+const GUARDAR = `Se o teste do widget pedir uma resposta guardada para o meu endereço, guarde a desse endereço público, com a chave ${SITE}/agenda/*`;
 export function montarPedido({ empresa, link, aparelho }) {
-  return `Crie um widget para a tela inicial do meu celular com a minha agenda do Agende Fácil. Meu celular é ${aparelho === 'iphone' ? 'um iPhone' : 'Android'}.
+  const iphone = aparelho === 'iphone', teste = enderecoTeste(empresa);
+  return `Crie um widget para a tela inicial do meu celular com a minha agenda do Agende Fácil. Meu celular é ${iphone ? 'um iPhone' : 'Android'}.
 
 O QUE MOSTRAR
-- O próximo cliente em destaque: o dia (Hoje, Amanhã ou o dia da semana com a data), a hora, o nome e o que vai ser feito. Faltando menos de 1 hora, mostre quanto falta, contando ao vivo.
-- Um calendário pequeno, com hoje em destaque e os dias com cliente marcados.${ehUnha(empresa) ? ' Cada dia do calendário é uma unha quadrada: comprida e pintada quando tem cliente, curta e sem esmalte quando está livre, e com francesinha hoje. A base da unha pintada tem a meia-lua clara, para parecer unha mesmo.' : ' Se combinar, use uma forma simples que lembre o meu trabalho.'}
-- Nos tamanhos maiores, também a lista dos próximos: dia, hora, nome e serviço.
+- O próximo cliente em destaque: o dia (Hoje, Amanhã ou o dia da semana com a data), a hora, o nome e o que vai ser feito. É o primeiro da lista que ainda não começou. Se só restar quem está sendo atendido, destaque essa pessoa com "Agora".
+- Faltando menos de 1 hora, mostre também quanto falta, contando ao vivo. No tamanho pequeno, a contagem fica no lugar do dia. A hora continua aparecendo.
+- Um calendário pequeno das próximas semanas, de domingo a sábado, começando nesta, com hoje em destaque e os dias com cliente marcados.${ehUnha(empresa) ? ' Cada dia do calendário é uma unha quadrada: comprida e pintada quando tem cliente, curta e sem esmalte quando está livre. Hoje leva a ponta branca da francesinha e, com cliente, continua comprida e pintada. A base da unha pintada tem a meia-lua clara, para parecer unha mesmo.' : ' Se combinar, use uma forma simples que lembre o meu trabalho.'}
+- A lista dos próximos: dia, hora, nome e serviço. Bastam os 10 primeiros. Quem está sendo atendido entra nela como "Agora".
+- ${iphone ? 'No tamanho pequeno: só o próximo cliente e, se couber, os 7 dias a partir de hoje. No médio: o próximo cliente e o calendário. No grande: tudo, com 4 clientes por página na lista.' : 'No tamanho pequeno, em vez do calendário, só os 7 dias a partir de hoje. Onde a lista não couber junto, um botão troca o calendário por ela.'}
+- Nada pode aparecer cortado. Quando os serviços não couberem inteiros, mostre o primeiro e quantos mais, como "${ehUnha(empresa) ? 'Banho de gel' : 'Atendimento'} +2".
 - Sem ninguém marcado, escreva "Agenda livre".
-- Quando a resposta vier com "ok": false, escreva "Link desligado" e "Crie outro no painel".
+- Se a resposta vier com "ok": false, escreva "Link desligado" e "Crie outro no painel".
 
 VISUAL
-- Fundo na cor ${corDa(empresa)}, que é a cor da ${empresa.nome}${empresa.ramo ? ` (${empresa.ramo})` : ''}. Bonito, simples e fácil de ler de longe. Todos os textos em português do Brasil.
+- Fundo na cor ${corDa(empresa)}, a cor da minha empresa: ${empresa.nome}${empresa.ramo ? ` (${empresa.ramo})` : ''}. No modo escuro, um tom bem escuro da mesma cor, com letras claras. Bonito, simples e fácil de ler de longe. Todos os textos em português do Brasil.
 
 DE ONDE VÊM OS DADOS
 O endereço da minha agenda é particular e só permite ver, não mexe em nada:
 ${link}
-Use esse endereço dentro do widget. Não abra, não teste e não escreva ele em nenhum outro lugar. Para testar, use este, que é público, tem nomes inventados e responde do mesmo jeito:
-${SITE}/agenda/demonstracao
+Use esse endereço só no código do widget. Não abra, não teste e não mostre ele na conversa. Para testar, use este, que é público, tem nomes inventados e responde do mesmo jeito (alguém sendo atendido agora e outro cliente em uns 40 minutos):
+${teste}
+${GUARDAR}
+Os outros casos: ${teste}-equipe (a equipe toda), ${teste}-livre (ninguém marcado) e ${teste}-desligado (link desligado).
 
 A resposta é um JSON assim:
-{"ok": true, "empresa": "Nome", "profissional": "Ana", "equipe": false, "proximos": [{"data": "2026-12-31", "hora": "14:00", "ate": "15:30", "comeca": "2026-12-31T17:00:00Z", "termina": "2026-12-31T18:30:00Z", "cliente": "Marina D.", "servico": "Manutenção em gel", "profissional": "Ana", "link": "${SITE}/?ag=123"}], "dias": {"2026-12-31": 5, "2027-01-02": 3}}
+{"ok": true, "empresa": "Nome", "profissional": "Ana", "equipe": false, "proximos": [{"data": "2026-12-31", "hora": "14:00", "ate": "15:30", "comeca": "2026-12-31T17:00:00Z", "termina": "2026-12-31T18:30:00Z", "cliente": "Marina D.", "servico": "Manutenção em gel + Nail art", "profissional": "Ana", "link": "${SITE}/?ag=123"}], "dias": {"2026-12-31": 5, "2027-01-02": 3}}
 
-- "proximos" já vem em ordem, com 30 no máximo. "dias" diz quantos clientes tem em cada dia dos próximos 2 meses; dia que não aparece está livre.
-- "comeca" e "termina" estão em UTC. Mostre as horas no horário de São Paulo (America/Sao_Paulo).
-- Com "equipe": true a agenda é de todos: mostre também o nome de quem atende.
-- Tocar num cliente abre o "link" dele. Tocar no calendário abre ${SITE}/#/agenda
+- "proximos" já vem em ordem, com 30 no máximo, e inclui quem está sendo atendido agora. O cliente vem com o primeiro nome e a inicial. Os serviços vêm separados por " + ".
+- "dias" diz quantos clientes cada dia tem, do fim do mês passado até daqui a 2 meses, contando quem já foi atendido. Dia que não aparece está livre.
+- "data", "hora" e "ate" já estão no horário de São Paulo. "comeca" e "termina" estão em UTC e servem para a contagem.
+- Com "equipe": true a agenda é de todos: mostre também quem atende, como "com Ana", junto do nome do cliente.
+- O status é sempre 200, mesmo com o link desligado. Qualquer outro é falha passageira: deixe na tela o que já estava. Ignore os campos que não estão aqui.
+- Tocar num cliente abre o "link" dele. Tocar no calendário abre ${SITE}/#/agenda (no tamanho pequeno, basta o toque no cliente).
 - Atualize a cada 15 minutos.`;
 }
-const pedidoTroca = link => `No meu widget da agenda do Agende Fácil, troque o endereço da agenda por este, que é particular e só permite ver:
+const pedidoTroca = (link, empresa) => `No meu widget da agenda do Agende Fácil, troque o endereço da agenda por este, que é particular e só permite ver:
 ${link}
-Use esse endereço dentro do widget. Não abra, não teste e não escreva ele em nenhum outro lugar. Não mude mais nada.`;
+Use esse endereço só no código do widget. Não abra, não teste e não mostre ele na conversa. Para testar, use ${enderecoTeste(empresa)}, que é público e responde do mesmo jeito. ${GUARDAR}
+Não mude mais nada.`;
 
 /* ---------- amostra: como fica na tela do celular, na cor da empresa ---------- */
 const brilho = c => c.map(x => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((t, x, i) => t + x * [0.2126, 0.7152, 0.0722][i], 0);
@@ -132,7 +143,7 @@ export function Widget({ ctx }) {
           <p class="w-pronto"><b>Link pronto.</b> Criado em ${new Date(lk.criado_em).toLocaleDateString('pt-BR')}. ${lk.usado_em ? `O widget leu a sua agenda ${haQuanto(lk.usado_em)}.` : 'Nenhum widget leu a sua agenda ainda.'}</p>
           ${ctx.nivel >= 3 ? html`<${Chk} label="Mostrar a agenda de toda a equipe" dica="Sem marcar, aparecem só os seus atendimentos." checked=${lk.equipe} onChange=${e => acao('equipe', e.target.checked, 'Salvo. O widget muda na próxima atualização.')} />` : ''}
           <div class="w-botoes"><button class="btn sec peq" onClick=${trocar}>Trocar o link</button><button class="btn peq perigo-link" onClick=${desligar}>Desligar</button></div>
-          <p class="mudo peq">Quem tem o link vê a sua agenda, então não passe para ninguém. Perdeu o celular? Toque em Desligar.</p>`}
+          <p class="mudo peq">Quem tem o link vê a sua agenda. Não passe para ninguém e não compartilhe a página do widget no Claude, porque o link fica guardado nela. Perdeu o celular? Toque em Desligar.</p>`}
       </section>
 
       <section class="bloco ${lk ? '' : 'w-espera'}">
@@ -149,7 +160,7 @@ export function Widget({ ctx }) {
         </div>
         ${!lk ? html`<p class="mudo peq">Crie o link no passo 1 para liberar o pedido.</p>` : ''}
         ${lk && ver ? html`<textarea class="w-pedido" readonly rows="14" aria-label="Pedido para o Claude" value=${pedido} onFocus=${e => e.target.select()}></textarea>` : ''}
-        ${lk ? html`<p class="mudo peq">Já tem o widget e trocou o link? <button class="btn link peq w-junto" onClick=${() => copiar(pedidoTroca(link), 'Copiado! No Claude, abra o seu widget e cole na conversa dele.')}>Copiar só a troca do link</button></p>` : ''}
+        ${lk ? html`<p class="mudo peq">Já tem o widget e trocou o link? <button class="btn link peq w-junto" onClick=${() => copiar(pedidoTroca(link, ctx.empresa), 'Copiado! No Claude, abra o seu widget e cole na conversa dele.')}>Copiar só a troca do link</button></p>` : ''}
       </section>
 
       <section class="bloco">
