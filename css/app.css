@@ -509,3 +509,16 @@ i.off { font-style: normal; font-size: 11.5px; font-weight: 700; padding: 2px 7p
 .saida small { font-size: 12.5px; }
 .bloco-vm { border: 1px solid var(--borda); border-radius: 16px; padding: 14px 16px; margin-bottom: 14px; } .bloco-vm h3 { margin-top: 0; }
 @media (prefers-reduced-motion: reduce) { .saida { animation: none; } }
+
+/* ---------- widget no celular ---------- */
+.w-tela .bloco > p { margin: 0 0 14px; } .w-tela .bloco > p:last-child { margin-bottom: 0; } .w-tela .bloco h2 { margin-bottom: 10px; }
+.w-amostra { display: block; width: 100%; max-width: 400px; margin: 4px auto 16px; font-family: -apple-system, system-ui, Onest, sans-serif; filter: drop-shadow(0 14px 22px color-mix(in srgb, var(--tema) 34%, transparent)); }
+.w-precisa { padding-top: 14px; border-top: 1px solid var(--linha); }
+.w-botoes { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 14px; } .w-botoes a.btn { text-decoration: none; }
+.w-pronto b { color: var(--ok); }
+.w-espera > .abas, .w-espera > p:first-of-type { opacity: .6; }
+.w-pedido { width: 100%; font: 400 13px/1.55 ui-monospace, Menlo, Consolas, monospace; margin-bottom: 14px; resize: vertical; }
+.btn.link.w-junto { padding: 0; } .w-tela .lista-passos { margin-bottom: 14px; gap: 9px; }
+@media (max-width: 480px) { .w-botoes .btn:not(.link):not(.perigo-link):not(.peq) { flex: 1 1 100%; } .topo { gap: 6px; padding: 10px; } .topo .btn.peq { padding: 8px 10px; } }
+.modo-btn, .sino-btn { flex: none; }
+@media (max-width: 380px) { .topo { gap: 4px; } .topo .btn.peq { padding: 8px; font-size: 13px; } }
