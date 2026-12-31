@@ -1,7 +1,8 @@
 // Tela "Widget no celular": o link particular da agenda e o pedido pronto para o Claude montar o widget no iPhone ou no Android.
 import { html, useState, useEffect, db, q, tentar, copiar, hoje, addDias, dt, haQuanto, Chk } from './lib.js';
 
-const SITE = /^(localhost|127\.)/.test(location.hostname) ? 'https://agende-facil-phi.vercel.app' : location.origin;
+// O endereço /agenda/<código> só existe na Vercel: no computador e no endereço antigo (GitHub Pages) o link aponta para lá.
+const SITE = /^(localhost|127\.)|\.github\.io$/.test(location.hostname) ? 'https://agende-facil-phi.vercel.app' : location.origin;
 const AJUDA = { iphone: 'https://support.claude.com/en/articles/18999074', android: 'https://support.claude.com/en/articles/18999073' };
 const ehUnha = e => /nail|unha|esmalt|manicure|pedicure/i.test(`${e.ramo || ''} ${e.nome}`);
 
@@ -78,26 +79,26 @@ function Amostra({ empresa, servico }) {
 /* ---------- a tela ---------- */
 const PASSOS = {
   iphone: [
-    ['Na conversa, toque em ', html`<b>Permitir</b>`, ' (em inglês, Allow). É isso que deixa o widget ler a sua agenda.'],
+    ['No cartão do widget, dentro da conversa, toque em ', html`<b>Permitir</b>`, ' ou ', html`<b>Revisar</b>`, ' (em inglês, Allow ou Review). É isso que deixa o widget ler a sua agenda.'],
     ['Na tela inicial do iPhone, segure o dedo num espaço vazio, toque em ', html`<b>Editar</b>`, ' e depois em ', html`<b>Adicionar Widget</b>`, '.'],
     ['Procure por ', html`<b>Claude</b>`, ', escolha o tamanho e toque em ', html`<b>Adicionar Widget</b>`, '.'],
     ['Toque no quadro que apareceu (Escolher, ou Choose) e selecione o widget da sua agenda.'],
   ],
   android: [
-    ['Na conversa, toque em ', html`<b>Permitir</b>`, ' (em inglês, Allow). É isso que deixa o widget ler a sua agenda.'],
+    ['No cartão do widget, dentro da conversa, toque em ', html`<b>Permitir</b>`, ' ou ', html`<b>Revisar</b>`, ' (em inglês, Allow ou Review). É isso que deixa o widget ler a sua agenda.'],
     ['No mesmo cartão, escolha o tamanho e toque em ', html`<b>Adicionar à tela inicial</b>`, ' (Add to home screen). Confirme.'],
     ['Se esse botão não aparecer: segure o dedo na tela inicial, toque em ', html`<b>Widgets</b>`, ', procure por ', html`<b>Claude</b>`, ' e arraste para a tela.'],
   ],
 };
 
 export function Widget({ ctx }) {
-  const [lk, setLk] = useState(undefined); // undefined: carregando; null: sem link
+  const [lk, setLk] = useState(undefined); // undefined: carregando; null: sem link; false: não deu para carregar
   const [ap, setAp] = useState(/Android/i.test(navigator.userAgent) ? 'android' : 'iphone');
   const [ver, setVer] = useState(false);
   const [servico, setServico] = useState('Atendimento');
   const acao = async (p_acao, p_equipe = null, ok) => {
     const r = await tentar(async () => ({ l: await q(db.rpc('meu_link_agenda', { p_acao, p_equipe })) }), ok);
-    if (r) setLk(r.l || null);
+    if (r) setLk(r.l || null); else if (p_acao === 'ver') setLk(false);
   };
   useEffect(() => {
     acao('ver');
@@ -120,7 +121,7 @@ export function Widget({ ctx }) {
       <section class="bloco">
         <h2>1. Crie o link da sua agenda</h2>
         <p>O widget lê a sua agenda por um link só seu. Ele mostra horário, serviço e o primeiro nome do cliente. Telefone, valores e observações ficam de fora.</p>
-        ${lk === undefined ? html`<p class="mudo">Carregando…</p>` : !lk ? html`<button class="btn" onClick=${() => acao('criar', false, 'Link criado.')}>Criar meu link</button>` : html`
+        ${lk === undefined ? html`<p class="mudo">Carregando…</p>` : lk === false ? html`<p>Não deu para carregar o seu link. Confira a internet.</p><button class="btn sec" onClick=${() => { setLk(undefined); acao('ver'); }}>Tentar de novo</button>` : !lk ? html`<button class="btn" onClick=${() => acao('criar', false, 'Link criado.')}>Criar meu link</button>` : html`
           <p class="w-pronto"><b>Link pronto.</b> Criado em ${new Date(lk.criado_em).toLocaleDateString('pt-BR')}. ${lk.usado_em ? `O widget leu a sua agenda ${haQuanto(lk.usado_em)}.` : 'Nenhum widget leu a sua agenda ainda.'}</p>
           ${ctx.nivel >= 3 ? html`<${Chk} label="Mostrar a agenda de toda a equipe" dica="Sem marcar, aparecem só os seus atendimentos." checked=${lk.equipe} onChange=${e => acao('equipe', e.target.checked, 'Salvo. O widget muda na próxima atualização.')} />` : ''}
           <div class="w-botoes"><button class="btn sec peq" onClick=${trocar}>Trocar o link</button><button class="btn peq perigo-link" onClick=${desligar}>Desligar</button></div>
@@ -141,7 +142,7 @@ export function Widget({ ctx }) {
         </div>
         ${!lk ? html`<p class="mudo peq">Crie o link no passo 1 para liberar o pedido.</p>` : ''}
         ${lk && ver ? html`<textarea class="w-pedido" readonly rows="14" aria-label="Pedido para o Claude" value=${pedido} onFocus=${e => e.target.select()}></textarea>` : ''}
-        ${lk ? html`<p class="mudo peq">Já tem o widget e trocou o link? <button class="btn link peq w-junto" onClick=${() => copiar(pedidoTroca(link), 'Copiado! Cole na conversa do seu widget.')}>Copiar só a troca do link</button></p>` : ''}
+        ${lk ? html`<p class="mudo peq">Já tem o widget e trocou o link? <button class="btn link peq w-junto" onClick=${() => copiar(pedidoTroca(link), 'Copiado! No Claude, abra o seu widget e cole na conversa dele.')}>Copiar só a troca do link</button></p>` : ''}
       </section>
 
       <section class="bloco">
