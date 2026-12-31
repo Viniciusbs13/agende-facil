@@ -28,6 +28,10 @@ export const min = t => { const [h, m] = (t || '0:0').split(':').map(Number); re
 export const hm = m => `${p2(Math.floor(m / 60) % 24)}:${p2(m % 60)}`;
 export const h5 = t => (t || '').slice(0, 5);
 export const agoraHM = () => { const d = new Date(); return `${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+export const haQuanto = quando => {
+  const m = Math.max(0, Math.round((Date.now() - new Date(quando)) / 60000));
+  return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : m < 1440 ? `há ${Math.floor(m / 60)} h` : `há ${Math.floor(m / 1440)} d`;
+};
 export const brl = v => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(v) || 0);
 export const digitos = s => String(s || '').replace(/\D/g, '');
 export const fone = s => {

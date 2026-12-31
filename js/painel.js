@@ -1,10 +1,11 @@
 // Estrutura do painel: entrada, criação da empresa, menu, início e minha conta.
 import { html, render, useState, useEffect, useRef, db, q, tentar, toast, copiar, useForm, Campo, APP_NOME, linkPublico, aplicarTema, SeletorRamo, SeletorCor, COR_POR_RAMO,
-  brl, fone, fData, hoje, addDias, h5, DIAS_C, dt, NIVEIS, seloStatus, calculoComissao, regraComissao } from './lib.js';
+  brl, fone, fData, hoje, addDias, h5, DIAS_C, dt, haQuanto, NIVEIS, seloStatus, calculoComissao, regraComissao } from './lib.js';
 import { Clientes, Categorias, Servicos, Adicionais, Profissionais } from './cadastros.js';
 import { Agenda, Agendamentos, AgModal } from './agenda.js';
 import { Configuracoes, PaginaAgendamento, Financeiro, Logs } from './gestao.js';
 import { RelatorioOperacional, RelatorioFinanceiro } from './relatorios.js';
+import { Widget } from './celular.js';
 
 const ERROS_AUTH = {
   'Invalid login credentials': 'E-mail ou senha incorretos.',
@@ -292,10 +293,6 @@ function bip() {
     o.start(); o.stop(a.currentTime + 0.36);
   } catch { /* som é opcional */ }
 }
-const haQuanto = iso => {
-  const m = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000));
-  return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : m < 1440 ? `há ${Math.floor(m / 60)} h` : `há ${Math.floor(m / 1440)} d`;
-};
 function Sino({ ctx }) {
   const [ls, setLs] = useState([]);
   const [aberto, setAberto] = useState(false);
@@ -367,7 +364,7 @@ const MENU = [
     ['adicionais', 'Adicionais', 4, Adicionais], ['profissionais', 'Profissionais', 4, Profissionais]]],
   ['Gestão', [['financeiro', 'Financeiro', 3, Financeiro], ['relatorio-operacional', 'Relatório operacional', 1, RelatorioOperacional],
     ['relatorio-financeiro', 'Relatório financeiro', 3, RelatorioFinanceiro], ['logs', 'Logs', 4, Logs], ['pagina', 'Página de agendamento', 4, PaginaAgendamento], ['configuracoes', 'Configurações', 4, Configuracoes]]],
-  ['Conta', [['conta', 'Minha conta', 1, Conta]]],
+  ['Conta', [['conta', 'Minha conta', 1, Conta], ['widget', 'Widget no celular', 1, Widget]]],
 ];
 const lerRota = () => location.hash.replace(/^#\/?/, '') || 'inicio';
 
@@ -397,6 +394,15 @@ function App() {
   useEffect(() => { if (uid) recarregar(); else setEu(undefined); }, [uid]);
   const corEmpresa = eu && eu.empresa ? eu.empresa.cor_tema : null;
   useEffect(() => { aplicarTema(corEmpresa); }, [corEmpresa]);
+  // Toque num cliente do widget do celular: o endereço /?ag=123 abre aquele atendimento, mesmo que a pessoa precise entrar antes.
+  const profId = eu && eu.profissional ? eu.profissional.id : null;
+  useEffect(() => {
+    const u = new URL(location.href), id = u.searchParams.get('ag');
+    if (!profId || id === null) return;
+    u.searchParams.delete('ag'); history.replaceState(null, '', u);
+    if (!/^\d{1,15}$/.test(id)) return;
+    db.from('agendamentos').select('id').eq('id', id).maybeSingle().then(({ data }) => (data ? setAg({ id: data.id }) : toast('Esse atendimento não está mais na sua agenda.', 'aviso')));
+  }, [profId]);
 
   if (sessao === undefined) return html`<div class="entrada"><p class="mudo">Carregando…</p></div>`;
   if (recuperar) return html`<${NovaSenha} onFim=${() => setRecuperar(false)} />`;
