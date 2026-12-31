@@ -1,3 +1,4 @@
 {
-  "crons": [{ "path": "/api/manter", "schedule": "0 9 * * *" }]
+  "crons": [{ "path": "/api/manter", "schedule": "0 9 * * *" }],
+  "rewrites": [{ "source": "/agenda/:codigo", "destination": "/api/agenda?codigo=:codigo" }]
 }
