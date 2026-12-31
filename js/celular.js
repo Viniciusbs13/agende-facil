@@ -7,6 +7,7 @@ const AJUDA = { iphone: 'https://support.claude.com/en/articles/18999074', andro
 const ehUnha = e => /nail|unha|esmalt|manicure|pedicure/i.test(`${e.ramo || ''} ${e.nome}`);
 
 /* ---------- o pedido que a pessoa cola no Claude ---------- */
+const corDa = empresa => (/^#[0-9a-f]{6}$/i.test(empresa.cor_tema || '') ? empresa.cor_tema : '#5b4bff'); // sem cor escolhida, vale a do Agende Fácil
 export function montarPedido({ empresa, link, aparelho }) {
   return `Crie um widget para a tela inicial do meu celular com a minha agenda do Agende Fácil. Meu celular é ${aparelho === 'iphone' ? 'um iPhone' : 'Android'}.
 
@@ -18,7 +19,7 @@ O QUE MOSTRAR
 - Quando a resposta vier com "ok": false, escreva "Link desligado" e "Crie outro no painel".
 
 VISUAL
-- Fundo na cor ${empresa.cor_tema}, que é a cor da ${empresa.nome}${empresa.ramo ? ` (${empresa.ramo})` : ''}. Bonito, simples e fácil de ler de longe. Todos os textos em português do Brasil.
+- Fundo na cor ${corDa(empresa)}, que é a cor da ${empresa.nome}${empresa.ramo ? ` (${empresa.ramo})` : ''}. Bonito, simples e fácil de ler de longe. Todos os textos em português do Brasil.
 
 DE ONDE VÊM OS DADOS
 O endereço da minha agenda é particular e só permite ver, não mexe em nada:
@@ -40,21 +41,27 @@ ${link}
 Use esse endereço dentro do widget. Não abra, não teste e não escreva ele em nenhum outro lugar. Não mude mais nada.`;
 
 /* ---------- amostra: como fica na tela do celular, na cor da empresa ---------- */
+const brilho = c => c.map(x => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((t, x, i) => t + x * [0.2126, 0.7152, 0.0722][i], 0);
+const contraste = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+// tira da cor da empresa os outros tons, escurecendo até o texto ficar fácil de ler sobre ela
 function tons(cor) {
-  const [r, g, b] = [1, 3, 5].map(i => parseInt(cor.slice(i, i + 2), 16) / 255);
-  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
-  const h = !d ? 0 : 60 * (mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4), viva = d > 0.08;
-  const lin = [r, g, b].map(x => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)), clara = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2] > 0.36;
-  const tom = (s, l) => `hsl(${Math.round(h)} ${viva ? s : 0}% ${l}%)`;
-  return clara ? { fundo: cor, tinta: tom(60, 18), suave: tom(42, 29), cheio: tom(75, 38), noCheio: '#fff', hoje: tom(60, 18), noHoje: cor, vazio: 'rgba(255,255,255,.5)' }
-    : { fundo: cor, tinta: '#fff', suave: 'rgba(255,255,255,.84)', cheio: '#fff', noCheio: cor, hoje: tom(60, 12), noHoje: '#fff', vazio: 'rgba(255,255,255,.2)' };
+  const rgb = [1, 3, 5].map(i => parseInt(cor.slice(i, i + 2), 16) / 255), [r, g, b] = rgb, mx = Math.max(...rgb), d = mx - Math.min(...rgb), L = brilho(rgb);
+  const h = !d ? 0 : 60 * (mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4);
+  const canais = (s, l) => { const a = (d > 0.08 ? s / 100 : 0) * Math.min(l, 100 - l) / 100; return [0, 8, 4].map(n => { const k = (n + h / 30) % 12; return l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); }); };
+  const tom = (s, l, serve = () => true) => { while (l > 4 && !serve(brilho(canais(s, l)))) l -= 2; return `rgb(${canais(s, l).map(x => Math.round(x * 255)).join(',')})`; };
+  if (L > 0.18) {
+    const tinta = tom(60, 18, x => contraste(x, L) >= 6);
+    return { fundo: cor, tinta, suave: tom(42, 29, x => contraste(x, L) >= 4.5), cheio: tom(75, 38, x => contraste(x, L) >= 2.2 && contraste(x, 1) >= 4.5), noCheio: '#fff', hoje: tinta, noHoje: cor, vazio: L > 0.8 ? 'rgba(0,0,0,.08)' : 'rgba(255,255,255,.5)' };
+  }
+  const breu = L < 0.06; // fundo quase preto: o dia de hoje vira um tom claro, porque o escuro sumiria
+  return { fundo: cor, tinta: '#fff', suave: 'rgba(255,255,255,.88)', cheio: '#fff', noCheio: cor, hoje: breu ? tom(85, 76) : tom(60, 8), noHoje: breu ? tom(60, 10) : '#fff', vazio: 'rgba(255,255,255,.14)' };
 }
 const UNHA = 'M6.6 0H15.4C19.8 0 21.3 1.8 21.6 5.9L22 19C22 26.4 17.6 30 11 30S0 26.4 0 19L.4 5.9C.7 1.8 2.2 0 6.6 0ZM5.3 27.9C7.5 29.2 14.5 29.2 16.7 27.9 15.4 23.8 6.6 23.8 5.3 27.9Z';
 const UNHA_LIVRE = 'M6.6 5H15.4C19.8 5 21.3 6.8 21.6 10.9L22 19C22 26.4 17.6 30 11 30S0 26.4 0 19L.4 10.9C.7 6.8 2.2 5 6.6 5Z';
 const FRANCESINHA = 'M6.6 0H15.4C19.8 0 21.3 1.8 21.6 5.9Q11 2.4 .4 5.9C.7 1.8 2.2 0 6.6 0ZM21.6 8.1L22 19C22 26.4 17.6 30 11 30S0 26.4 0 19L.4 8.1Q11 4.6 21.6 8.1Z';
 const QUADRO = 'M7 4H15A7 7 0 0 1 22 11V19A7 7 0 0 1 15 26H7A7 7 0 0 1 0 19V11A7 7 0 0 1 7 4Z';
 function Amostra({ empresa, servico }) {
-  const t = tons(/^#[0-9a-f]{6}$/i.test(empresa.cor_tema || '') ? empresa.cor_tema : '#5b4bff'), unha = ehUnha(empresa);
+  const t = tons(corDa(empresa)), unha = ehUnha(empresa);
   const h = hoje(), semana = dt(h).getDay(), inicio = addDias(h, -semana);
   const cela = i => {
     const n = dt(addDias(inicio, i)).getDate(), x = 20 + (i % 7) * 24, y = 40 + Math.floor(i / 7) * 34, passou = i < semana, eHoje = i === semana, cheio = !passou && (i % 7) !== 0 && i % 5 !== 2;
@@ -81,8 +88,8 @@ const PASSOS = {
   iphone: [
     ['No cartão do widget, dentro da conversa, toque em ', html`<b>Permitir</b>`, ' ou ', html`<b>Revisar</b>`, ' (em inglês, Allow ou Review). É isso que deixa o widget ler a sua agenda.'],
     ['Na tela inicial do iPhone, segure o dedo num espaço vazio, toque em ', html`<b>Editar</b>`, ' e depois em ', html`<b>Adicionar Widget</b>`, '.'],
-    ['Procure por ', html`<b>Claude</b>`, ', escolha o tamanho e toque em ', html`<b>Adicionar Widget</b>`, '.'],
-    ['Toque no quadro que apareceu (Escolher, ou Choose) e selecione o widget da sua agenda.'],
+    ['Procure por ', html`<b>Claude</b>`, ', escolha o tamanho e toque em ', html`<b>Adicionar Widget</b>`, '. Se o Claude não estiver na lista, atualize o aplicativo dele.'],
+    ['Toque no quadro que apareceu e escolha o widget da sua agenda. Se a lista não abrir, segure o dedo nele e toque em ', html`<b>Editar Widget</b>`, '.'],
   ],
   android: [
     ['No cartão do widget, dentro da conversa, toque em ', html`<b>Permitir</b>`, ' ou ', html`<b>Revisar</b>`, ' (em inglês, Allow ou Review). É isso que deixa o widget ler a sua agenda.'],
